@@ -4,7 +4,7 @@
  */
 
 import JSZip from 'jszip';
-import { LIMITS, FB_MAX_SIDE, VISA_VN, decode, orient, render, processImage, processLossless, detectEncoders } from './engine.js';
+import { LIMITS, FB_MAX_SIDE, BG_COLORS, visaSize, isVisaMode, decode, orient, render, processImage, processLossless, detectEncoders } from './engine.js';
 import { inspectMetadata } from './metadata.js';
 import { createRedactor, transformShapes, applyRedactions } from './redact.js';
 import { openCollage } from './collage.js';
@@ -27,13 +27,19 @@ const PRESETS = {
 };
 
 // Mặc định: không dùng mẫu — giữ định dạng và kích thước gốc.
-const DEFAULTS = { privacy: 'clean', noise: 'light', aiWhiteBg: false, format: 'keep', quality: 92, resizeMode: 'none', maxSide: 1920, percent: 50, exactW: 1200, exactH: 630, keepRatio: true };
+const DEFAULTS = { privacy: 'clean', noise: 'light', bg: 'none', format: 'keep', quality: 92, resizeMode: 'none', visaSize: '4x6', maxSide: 1920, percent: 50, exactW: 1200, exactH: 630, keepRatio: true };
+
 const STORE_KEY = 'pixpress_settings';
 
 let settings = { ...DEFAULTS };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch {}
 // Ảnh visa giờ là tab riêng; bỏ lựa chọn cũ đã lưu.
 if (settings.resizeMode === 'visa') settings.resizeMode = 'none';
+if (settings.visaSize !== '3x4' && settings.visaSize !== '4x6') settings.visaSize = '4x6';
+if (settings.bg !== 'none' && !BG_COLORS[settings.bg]) settings.bg = 'none';
+
+/** Màu nền đang chọn; `null` khi giữ nguyên nền ảnh gốc. */
+const bgColor = () => BG_COLORS[settings.bg] ?? null;
 
 function saveSettings() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch {}
@@ -44,9 +50,24 @@ function saveSettings() {
 const MODES = { edit: '', visa: 'visa', redact: 'che-vung' };
 let mode = Object.keys(MODES).find(m => MODES[m] && `#${MODES[m]}` === location.hash) || 'edit';
 
-/** Tùy chọn thực tế theo tab: tab visa luôn xuất JPG 600×900 ≤ 2 MB, không phụ thuộc tùy chọn nén. */
+/** Tùy chọn thực tế theo tab: tab visa luôn xuất JPG đúng khổ thẻ ≤ 2 MB, không phụ thuộc tùy chọn nén. */
 function opts() {
-  return mode === 'visa' ? { ...settings, privacy: 'clean', format: 'jpeg', quality: 92, resizeMode: 'visa' } : settings;
+  return mode === 'visa'
+    ? { ...settings, privacy: 'clean', format: 'jpeg', quality: 92, resizeMode: settings.visaSize === '3x4' ? 'visa34' : 'visa' }
+    : settings;
+}
+
+/** Khổ thẻ đang chọn (mỗi khổ một tỷ lệ riêng: 3×4 = 0,75 · 4×6 = 2:3). */
+const visaRatio = () => { const s = visaSize(settings); return s.w / s.h; };
+
+/** Thẻ tỷ lệ trên thanh cắt chính là khổ đang xuất: chọn "Thẻ 3×4"/"Visa 4×6" đổi luôn kích thước xuất. */
+const chipOfSize = () => (settings.visaSize === '3x4' ? 'visa34' : 'visa');
+
+function setVisaSize(size) {
+  changeSettings({ visaSize: size }, 0);
+  $('aspectChips').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === chipOfSize()));
+  if (cropping) cropper.setAspect(visaRatio());
+  syncFaceGuide();
 }
 
 function engineOptions() {
@@ -113,12 +134,12 @@ async function runItem(it) {
         if (!res) it.fallback = 'Định dạng này (vd. HEIC của iPhone) không xóa trực tiếp được nên được vẽ lại thành JPG.';
       }
     }
-    const whiteBg = opts().resizeMode === 'visa' && settings.aiWhiteBg;
-    if (whiteBg && !res) await ensureBgMask(it);
+    const color = isVisaMode(opts()) ? bgColor() : null;
+    if (color && !res) await ensureBgMask(it);
     // Vẽ lại qua canvas luôn làm mất toàn bộ metadata; khi dự phòng cho "chỉ xóa" thì giữ nguyên kích thước, chất lượng cao.
     res ??= await processImage(it.file, it.bitmap, it.edit, opts().privacy === 'lossless'
       ? { ...engineOptions(), resizeMode: 'none', quality: 0.95, privacy: 'clean' }
-      : { ...engineOptions(), whiteBg });
+      : { ...engineOptions(), bgColor: color });
     if (run !== it.runs || !items.includes(it)) return;
     if (it.url) URL.revokeObjectURL(it.url);
     it.result = res;
@@ -133,7 +154,7 @@ async function runItem(it) {
   updateSummary();
 }
 
-/** Mặt nạ người cho nền trắng; tính lại khi ảnh đổi hướng xoay/lật. */
+/** Mặt nạ người để thay nền; tính lại khi ảnh đổi hướng xoay/lật. */
 async function ensureBgMask(it) {
   const key = `${it.edit.rotate}|${it.edit.flipH}`;
   if (it.bgMaskKey === key) return;
@@ -378,9 +399,12 @@ function renderActive() {
 
   const notes = [];
   if (it.fallback) notes.push(it.fallback);
-  if (it.aiError && opts().resizeMode === 'visa') notes.push(it.aiError);
+  if (it.aiError && isVisaMode(opts())) notes.push(it.aiError);
   if (r.visa) {
     const v = r.visa;
+    const vSize = visaSize(settings);
+    const dim = `${vSize.w}×${vSize.h} px`;
+    const form = settings.visaSize === '3x4' ? '3×4' : '4×6';
     const issues = [];
     const f = it.faceCheck;
     if (f) {
@@ -391,19 +415,23 @@ function renderActive() {
       if (!f.eyesOpen) issues.push('mắt có vẻ đang nhắm');
       if (it.faceTight) issues.push('ảnh chụp quá sát, không đủ chỗ phía trên đầu — nên chụp lùi xa hơn');
     }
-    if (!v.background.sides) issues.push(settings.aiWhiteBg ? 'mép nền vẫn chưa trắng hẳn, hãy xem lại vùng quanh vai/tóc' : 'nền ảnh có vẻ chưa trắng (cổng evisa yêu cầu phông nền trắng) — thử bật "Đổi nền trắng bằng AI"');
+    if (!v.background.sides) {
+      issues.push(settings.bg === 'none'
+        ? 'nền ảnh có vẻ chưa phải một màu trơn (hồ sơ yêu cầu phông nền trắng hoặc xanh) — chọn màu ở mục "Nền ảnh"'
+        : `mép nền vẫn chưa ra đúng màu đã chọn hẳn, hãy xem lại vùng quanh vai/tóc`);
+    }
     else if (!v.background.top) issues.push('đầu/tóc chạm mép trên ảnh — nên chụp lùi xa để có khoảng trống phía trên đầu');
     if (!v.jpeg) issues.push('định dạng phải là JPG');
     if (!v.sizeOk) issues.push('dung lượng phải ≤ 2 MB');
     notes.push(issues.length
-      ? `Ảnh visa: ${issues.join('; ')}.`
+      ? `Ảnh thẻ: ${issues.join('; ')}.`
       : f
-        ? 'Ảnh visa đạt khổ 4×6 (600×900 px), JPG, ≤ 2 MB, nền sáng; AI thấy một khuôn mặt, nhìn thẳng, mắt mở. Tự kiểm tra thêm: không đội mũ, không đeo kính, trang phục lịch sự.'
-        : 'Ảnh visa đạt khổ 4×6 (600×900 px), JPG, ≤ 2 MB, nền sáng. Tự kiểm tra thêm: nhìn thẳng, không đội mũ, không đeo kính, trang phục lịch sự.');
+        ? `Ảnh thẻ đạt khổ ${form} (${dim}), JPG, ≤ 2 MB, nền sáng; AI thấy một khuôn mặt, nhìn thẳng, mắt mở. Tự kiểm tra thêm: không đội mũ, không đeo kính, trang phục lịch sự.`
+        : `Ảnh thẻ đạt khổ ${form} (${dim}), JPG, ≤ 2 MB, nền sáng. Tự kiểm tra thêm: nhìn thẳng, không đội mũ, không đeo kính, trang phục lịch sự.`);
     if (!it.edit.crop) notes.push('Mẹo: bấm Căn khung rồi "Tự căn mặt · AI" để mắt nằm đúng vạch 2/3.');
   }
   if (r.deltaPct < 0 && !r.lossless) notes.push('Ảnh xuất lớn hơn ảnh gốc — ảnh gốc đã được nén sẵn, hoặc bạn đang xuất PNG / chất lượng cao. Thử giảm chất lượng hoặc chọn WebP.');
-  if (opts().resizeMode === 'visa' && Math.min(r.origW, r.origH) < 600) notes.push('Ảnh gốc nhỏ hơn 600 px nên phải phóng to lên 600×900; nên chụp lại ảnh nét hơn.');
+  if (isVisaMode(opts()) && Math.min(r.origW, r.origH) < 600) notes.push('Ảnh gốc nhỏ hơn 600 px nên phải phóng to lên khổ thẻ; nên chụp lại ảnh nét hơn.');
   if (opts().resizeMode === 'fb' && Math.max(r.w, r.h) < FB_MAX_SIDE) notes.push(`Vùng ảnh nhỏ hơn ${FB_MAX_SIDE} px nên được giữ nguyên kích thước (PixPress không phóng to ảnh).`);
   if (notes.length) { warn.textContent = notes.join(' '); warn.hidden = false; }
 }
@@ -498,9 +526,9 @@ function realOriented(it) {
 }
 
 function syncFaceGuide() {
-  const visa = $('aspectChips').querySelector('.on')?.dataset.a === 'visa';
-  cropper?.setGuide(visa);
-  $('aiAlignBtn').hidden = !visa;
+  const a = $('aspectChips').querySelector('.on')?.dataset.a;
+  cropper?.setGuide(a === 'visa' || a === 'visa34');
+  $('aiAlignBtn').hidden = !(a === 'visa' || a === 'visa34');
 }
 
 /** Nút AI: bật trạng thái đang chạy, báo lỗi dễ hiểu (lần đầu cần tải ~12 MB). */
@@ -530,7 +558,7 @@ async function alignFace() {
     if (!face) { toast('AI không tìm thấy khuôn mặt trong ảnh.', 'warning'); return; }
     it.faceCheck = face;
     const real = realOriented(it);
-    const crop = visaCrop(face, real.w, real.h, VISA_VN.w / VISA_VN.h);
+    const crop = visaCrop(face, real.w, real.h, visaRatio());
     cropper.load(applyRedactions(prev, it.edit.redact), crop, crop.aspect, real.w, real.h);
     syncFaceGuide();
     it.faceTight = crop.fitted;
@@ -555,7 +583,7 @@ function loadCropper(it, crop) {
 
 function aspectValue(a, real) {
   if (a === 'free') return null;
-  if (a === 'visa') return VISA_VN.w / VISA_VN.h;
+  if (a === 'visa' || a === 'visa34') return visaRatio();
   if (a === 'orig') return real.w / real.h;
   return Number(a);
 }
@@ -570,15 +598,15 @@ async function enterCrop() {
   cropping = true;
   cropBackup = { ...it.edit, crop: it.edit.crop && { ...it.edit.crop } };
   cropper ??= createCropper($('cropHost'));
-  // Đang dùng mẫu visa thì mở sẵn khung 4×6 kèm hướng dẫn vị trí khuôn mặt.
-  const startChip = mode === 'visa' ? 'visa' : 'free';
+  // Tab ảnh thẻ chọn sẵn khổ đang xuất (3×4 hoặc 4×6) kèm hướng dẫn vị trí khuôn mặt.
+  const startChip = mode === 'visa' ? chipOfSize() : 'free';
   $('aspectChips').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === startChip));
   $('cropHost').hidden = false;
   $('previewImg').hidden = true;
   $('cropBar').hidden = false;
   $('cropBtn').classList.add('on');
   $('stage').classList.add('px-stage--crop');
-  const keep = mode !== 'visa' || Math.abs((it.edit.crop?.aspect ?? 0) - VISA_VN.w / VISA_VN.h) < 0.002;
+  const keep = mode !== 'visa' || Math.abs((it.edit.crop?.aspect ?? 0) - visaRatio()) < 0.002;
   loadCropper(it, keep ? it.edit.crop : null);
 }
 
@@ -691,6 +719,24 @@ const PRIVACY_HINT = {
   paranoid: 'Dành cho ảnh do AI tạo: ngoài xóa thông tin, thêm một lớp nhiễu nhỏ để làm hỏng watermark vô hình (như SynthID của Google). Nhiễu càng mạnh càng hiệu quả nhưng ảnh càng sần; không đảm bảo 100%.'
 };
 
+/** Ảnh mẫu 3×4 / 4×6: cùng cao 300, khác bề ngang — co giãn ngang để mắt vẫn nằm ở vạch 1/3. */
+function syncVisaSample() {
+  const size = visaSize(settings);
+  const is34 = size.w / size.h > 0.7;      // 0,75 = 3×4; 2:3 ≈ 0,667 = 4×6 (mẫu gốc 200×300)
+  const k = (size.w / size.h) / (4 / 6);
+  $('visaSample').setAttribute('viewBox', `0 0 ${200 * k} 300`);
+  $('visaSampleArt').setAttribute('transform', `scale(${k}, 1)`);
+  $('visaSampleEye').setAttribute('x', (200 * k - 4) / k);
+  $('visaSampleLabel').textContent = `Ảnh mẫu ${is34 ? '3×4' : '4×6'} để so`;
+  // Ảnh mẫu đổi nền theo lựa chọn, để mắt thấy đúng cái sẽ xuất ra.
+  $('visaSampleBg').setAttribute('fill', bgColor() || '#ffffff');
+  const mau = settings.bg === 'xanh' || settings.bg === 'xanhdam' ? 'nền xanh dương' : 'nền trắng';
+  $('visaSampleTitle').textContent = `Ảnh mẫu ${is34 ? 'thẻ 3×4' : 'visa 4×6'}: ${mau}, nhìn thẳng, mắt trên vạch 2/3`;
+  $('visaTip').querySelector('small').textContent = is34
+    ? `Ảnh thẻ 3×4 cm — CCCD, hộ chiếu, bằng lái, hồ sơ xin việc (xuất 600×800 px) · ${mau} · AI chạy ngay trên máy, lần đầu tải ~12 MB`
+    : `Visa điện tử evisa.gov.vn — ảnh 4×6 cm (xuất 600×900 px) · ${mau} · AI chạy ngay trên máy, lần đầu tải ~12 MB`;
+}
+
 function syncSettingsUI() {
   $('privacySeg').querySelectorAll('button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === settings.privacy);
@@ -715,7 +761,23 @@ function syncSettingsUI() {
   $('resizeMode').value = settings.resizeMode;
   document.querySelectorAll('.px-sub').forEach(el => { el.hidden = el.dataset.for !== settings.resizeMode; });
   $('fbTip').hidden = settings.resizeMode !== 'fb';
-  $('aiWhiteBg').checked = settings.aiWhiteBg;
+  $('bgSeg').querySelectorAll('button').forEach(b => {
+    b.classList.toggle('on', b.dataset.b === settings.bg);
+    b.setAttribute('aria-pressed', String(b.dataset.b === settings.bg));
+    const c = BG_COLORS[b.dataset.b];
+    b.style.setProperty('--dot', c || 'transparent');
+  });
+  $('bgHint').textContent = settings.bg === 'none'
+    ? 'Ảnh thẻ cần phông trơn một màu. Hộ chiếu, CCCD và visa điện tử bắt buộc nền trắng; hồ sơ xin việc, học sinh thường dùng nền xanh dương.'
+    : settings.bg === 'trang'
+      ? 'Nền trắng — bắt buộc cho hộ chiếu, CCCD, visa điện tử evisa.gov.vn.'
+      : 'Nền xanh dương — hồ sơ nội địa: xin việc, học sinh – sinh viên, bằng lái, bảo hiểm. Không dùng cho hộ chiếu/CCCD/evisa.';
+  $('visaSizeSeg').querySelectorAll('button').forEach(b => {
+    b.classList.toggle('on', b.dataset.v === settings.visaSize);
+    b.setAttribute('aria-pressed', String(b.dataset.v === settings.visaSize));
+  });
+  syncVisaSample();
+  $('cropBtn').dataset.tip = mode === 'visa' ? `Căn khung ${settings.visaSize === '3x4' ? '3×4' : '4×6'} · C` : 'Cắt · C';
   $('maxSide').value = settings.maxSide;
   $('percent').value = settings.percent;
   $('exactW').value = settings.exactW;
@@ -770,6 +832,10 @@ function bindSettings() {
     changeSettings({ quality: Number(e.target.value) }, 350);
   });
   $('resizeMode').addEventListener('change', e => changeSettings({ resizeMode: e.target.value }, 0));
+  $('visaSizeSeg').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) changeSettings({ visaSize: b.dataset.v }, 0);
+  });
   const num = (id, key, min, max) => $(id).addEventListener('change', e => {
     const v = Math.min(max, Math.max(min, Math.round(Number(e.target.value) || min)));
     changeSettings({ [key]: v });
@@ -784,7 +850,8 @@ function bindSettings() {
 /* ---------------- Downloads ---------------- */
 
 function outName(it) {
-  return `${baseName(it.name)}-${it.result.visa ? 'visa' : 'pixpress'}.${it.result.ext}`;
+  const tag = it.result.visa ? `the-${settings.visaSize}` : 'pixpress';
+  return `${baseName(it.name)}-${tag}.${it.result.ext}`;
 }
 
 function downloadBlob(blob, name) {
@@ -925,8 +992,11 @@ function bindTools() {
   $('aspectChips').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || !active) return;
+    // Chọn khổ thẻ cũng là chọn kích thước xuất — khung cắt và kích thước luôn khớp nhau.
+    if (b.dataset.a === 'visa' || b.dataset.a === 'visa34') return setVisaSize(b.dataset.a === 'visa34' ? '3x4' : '4x6');
     $('aspectChips').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     cropper.setAspect(aspectValue(b.dataset.a, realOriented(active)));
+    syncFaceGuide();
   });
   $('redactBtn').addEventListener('click', () => (redacting ? exitRedact(true) : enterRedact()));
   $('redactApply').addEventListener('click', () => exitRedact(true));
@@ -951,7 +1021,10 @@ function bindTools() {
   $('aspectChips').addEventListener('click', syncFaceGuide);
   $('aiAlignBtn').addEventListener('click', alignFace);
   $('aiFacesBtn').addEventListener('click', blurFaces);
-  $('aiWhiteBg').addEventListener('change', e => changeSettings({ aiWhiteBg: e.target.checked }, 0));
+  $('bgSeg').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) changeSettings({ bg: b.dataset.b }, 0);
+  });
   $('zipBtn').addEventListener('click', downloadZip);
   $('clearBtn').addEventListener('click', clearAll);
 
@@ -976,8 +1049,8 @@ const MODE_COPY = {
     drop: 'Kéo thả ảnh vào đây'
   },
   visa: {
-    title: 'Ảnh thẻ visa Việt Nam 4×6 — đúng chuẩn evisa',
-    lead: 'Tải ảnh chân dung lên: AI tự căn <strong>mắt đúng vạch 2/3</strong>, đổi <strong>nền trắng</strong>, kiểm tra nhìn thẳng, mắt mở, rồi xuất <strong>JPG 600×900&nbsp;px ≤ 2&nbsp;MB</strong>. Ảnh không rời máy bạn.',
+    title: 'Ảnh thẻ Việt Nam 3×4 & visa 4×6 — đúng chuẩn',
+    lead: 'Tải ảnh chân dung lên: AI tự căn <strong>mắt đúng vạch 2/3</strong>, thay <strong>nền trắng hoặc xanh</strong> theo loại hồ sơ, kiểm tra nhìn thẳng, mắt mở, rồi xuất <strong>JPG ≤ 2&nbsp;MB</strong> — khổ <strong>3×4</strong> (600×800&nbsp;px) cho hồ sơ giấy, khổ <strong>4×6</strong> (600×900&nbsp;px) cho visa điện tử. Ảnh không rời máy bạn.',
     drop: 'Kéo thả ảnh chân dung vào đây'
   },
   redact: {
@@ -1004,8 +1077,7 @@ function setMode(next, { initial = false } = {}) {
   $('heroTitle').textContent = copy.title;
   $('heroLead').innerHTML = copy.lead;
   $('dropTitle').textContent = copy.drop;
-  $('cropBtn').dataset.tip = mode === 'visa' ? 'Căn khung 4×6 · C' : 'Cắt · C';
-  $('cropBtn').setAttribute('aria-label', mode === 'visa' ? 'Căn khung ảnh visa 4×6' : 'Cắt ảnh');
+  $('cropBtn').setAttribute('aria-label', mode === 'visa' ? 'Căn khung ảnh thẻ' : 'Cắt ảnh');
   if (!initial) {
     history.replaceState(null, '', MODES[mode] ? `#${MODES[mode]}` : location.pathname + location.search);
     syncSettingsUI();

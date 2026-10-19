@@ -675,11 +675,18 @@ html.dark .px-seg button.on { background: var(--bg-control-hover); }
 .px-tip strong { font-weight: 600; }
 .px-visa-tip { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; }
 .px-visa-sample { width: 96px; height: auto; border-radius: 4px; box-shadow: var(--shadow-sm); }
+.px-visa-size { margin: 6px 0 2px; width: 100%; }
 .px-visa-list { margin: 6px 0 4px; padding-left: 16px; }
 .px-visa-list li { margin: 1px 0; }
 .px-visa-tip small { color: var(--text-muted); }
-.px-ai-row { align-items: flex-start; margin: 8px 0 6px; color: var(--text-main); font-size: 0.78rem; line-height: 1.4; }
-.px-ai-row .px-switch { margin-top: 2px; }
+.px-bg-seg { margin: 6px 0 2px; }
+/* Chấm màu để thấy ngay nền nào là nền nào. */
+.px-bg-seg button[data-b]:not([data-b="none"])::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  margin-right: 5px; vertical-align: -1px; background: var(--dot, #fff);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .28);
+}
+.px-bg-hint { display: block; margin: 4px 0 6px; color: var(--text-muted); }
 .px-btn--ai .px-ico { color: var(--accent); }
 
 /* ---------- Batch ---------- */

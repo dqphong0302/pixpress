@@ -195,8 +195,8 @@ export async function personMask(image) {
   });
 }
 
-/** Đặt người lên nền trắng (sửa canvas tại chỗ). */
-export function whitenBackground(canvas, mask) {
+/** Đặt người lên nền một màu (sửa canvas tại chỗ). `color` là mã CSS; mặc định trắng. */
+export function replaceBackground(canvas, mask, color = '#ffffff') {
   const W = canvas.width, H = canvas.height;
   const person = document.createElement('canvas');
   person.width = W;
@@ -210,7 +210,7 @@ export function whitenBackground(canvas, mask) {
   const ctx = canvas.getContext('2d');
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = color;
   ctx.fillRect(0, 0, W, H);
   ctx.drawImage(person, 0, 0);
   ctx.restore();
@@ -218,7 +218,8 @@ export function whitenBackground(canvas, mask) {
 }
 
 /**
- * Khung cắt 4×6: mắt đúng vạch 2/3 (1/3 từ trên), mặt ở giữa, cằm ở ~62% chiều cao.
+ * Khung cắt ảnh thẻ: mắt đúng vạch 2/3 (1/3 từ trên), mặt ở giữa, cằm ở ~62% chiều cao.
+ * Dùng cho cả khổ 3×4 (tỷ lệ 0,75) và 4×6 (2:3) — chỉ khác `ratio` truyền vào.
  * Nếu ảnh chụp quá sát không đủ chỗ, thu nhỏ khung (mặt to hơn gợi ý) chứ không dời mắt khỏi vạch.
  */
 export function visaCrop(face, imgW, imgH, ratio = 2 / 3) {

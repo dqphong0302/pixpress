@@ -3,3 +3,17 @@ dist
 .wrangler
 .DS_Store
 .claude
+# Harness đo chất lượng tách nền (chỉ dùng khi phát triển, không thuộc app)
+.segtest/
+_segtest.html
+
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+!.dev.vars.example
+pnpm-debug.log*
