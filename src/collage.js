@@ -90,17 +90,15 @@ export function openCollage(items, onCreate) {
   };
 
   /* ---------- DOM ---------- */
-  const modal = document.createElement('div');
+  const modal = document.createElement('dialog');
   modal.className = 'px-modal px-collage';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', 'collageTitle');
   modal.innerHTML = `
     <div class="px-modal-box px-collage-box">
       <div class="px-modal-head">
         <div>
           <h3 id="collageTitle">Ghép ảnh</h3>
-          <p class="px-modal-sub">Kéo ảnh trong ô để căn · kéo sang ô khác để đổi chỗ · cuộn chuột để phóng to</p>
+          <p class="px-modal-sub">Kéo để căn hoặc đổi chỗ. Cuộn để phóng to.</p>
         </div>
         <button type="button" class="px-icon-btn" data-act="close" aria-label="Đóng"><svg class="px-ico"><use href="#i-x"/></svg></button>
       </div>
@@ -132,17 +130,17 @@ export function openCollage(items, onCreate) {
             <div class="px-collage-thumbs"></div>
           </div>
           <div class="px-group">
-            <h4 class="px-group-title">Kích thước xuất</h4>
+            <h4 class="px-group-title">Cạnh dài (px)</h4>
             <div class="px-seg px-seg--fill" data-role="out">
               ${[1080, 2048, 3000, 4096].map(v => `<button type="button" data-v="${v}">${v}</button>`).join('')}
             </div>
           </div>
+          <p class="px-hint" data-role="status" role="status" hidden></p>
           <button type="button" class="px-btn px-btn--primary px-collage-create" data-act="create"><svg class="px-ico"><use href="#i-download"/></svg>Tạo ảnh ghép</button>
         </aside>
       </div>
     </div>`;
   document.body.append(modal);
-  document.body.style.overflow = 'hidden';
 
   const q = sel => modal.querySelector(sel);
   const canvas = q('.px-collage-canvas');
@@ -372,9 +370,9 @@ export function openCollage(items, onCreate) {
 
   modal.addEventListener('click', e => {
     const t = e.target.closest('button, [data-bg]');
-    if (e.target === modal) return close();
+    if (e.target === modal) return modal.close();
     if (!t) return;
-    if (t.dataset.act === 'close') return close();
+    if (t.dataset.act === 'close') return modal.close();
     if (t.dataset.act === 'create') return create();
     if (t.classList.contains('px-layout')) {
       state.layout = t.dataset.id;
@@ -405,29 +403,38 @@ export function openCollage(items, onCreate) {
     else if (e.target.dataset.role === 'bg') state.bg = e.target.value;
     paint();
   });
-  const onKey = e => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
-
-  function close() {
-    document.removeEventListener('keydown', onKey);
+  modal.addEventListener('close', () => {
     document.body.style.overflow = '';
     modal.remove();
-  }
+  });
 
   async function create() {
     const btn = q('[data-act="create"]');
+    const status = q('[data-role="status"]');
     btn.disabled = true;
+    status.hidden = true;
     btn.lastChild.textContent = 'Đang tạo…';
-    await new Promise(r => setTimeout(r));
-    // Ảnh nguồn ở độ phân giải đủ cho kích thước xuất.
-    const full = sources.map(it => render(it.bitmap, it.edit, { resizeMode: 'max', maxSide: state.outLong }).canvas);
-    const out = document.createElement('canvas');
-    draw(out, state.outLong, full);
-    const blob = await new Promise(r => out.toBlob(r, 'image/png'));
-    close();
-    onCreate(new File([blob], `anh-ghep-${state.layout}-${Date.now().toString(36)}.png`, { type: 'image/png' }));
+    try {
+      await new Promise(r => setTimeout(r));
+      if (!modal.open) return;
+      const full = sources.map(it => render(it.bitmap, it.edit, { resizeMode: 'max', maxSide: state.outLong }).canvas);
+      const out = document.createElement('canvas');
+      draw(out, state.outLong, full);
+      const blob = await new Promise(r => out.toBlob(r, 'image/png'));
+      if (!modal.open) return;
+      if (!blob) throw new Error('Không thể tạo ảnh ghép');
+      modal.close();
+      onCreate(new File([blob], `anh-ghep-${state.layout}-${Date.now().toString(36)}.png`, { type: 'image/png' }));
+    } catch {
+      status.textContent = 'Không tạo được ảnh. Thử giảm kích thước xuất.';
+      status.hidden = false;
+      btn.disabled = false;
+      btn.lastChild.textContent = 'Tạo ảnh ghép';
+    }
   }
 
+  modal.showModal();
+  document.body.style.overflow = 'hidden';
   paint();
   modal.querySelector('.px-layout.on')?.focus();
   return true;

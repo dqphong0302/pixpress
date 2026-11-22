@@ -7,7 +7,8 @@
 import { measureQuality } from './quality.js';
 import { exactPixels } from './crop.js';
 import { isHeic, decodeHeic } from './heic.js';
-import { stripLossless, addGaussianNoise } from './metadata.js';
+import { stripLossless } from './metadata/strip.js';
+import { addGaussianNoise } from './metadata/noise.js';
 import { applyRedactions } from './redact.js';
 import { replaceBackground } from './ai.js';
 
@@ -68,8 +69,8 @@ export async function decode(file) {
 const LABEL_BY_MIME = { 'image/jpeg': ['JPG', 'jpg'], 'image/png': ['PNG', 'png'], 'image/webp': ['WebP', 'webp'] };
 
 /** Chế độ "Chỉ xóa metadata": bỏ khối metadata trên byte, không giải mã/nén lại. Trả null nếu định dạng không hỗ trợ. */
-export async function processLossless(file, bitmap) {
-  const blob = await stripLossless(file);
+export async function processLossless(file, bitmap, { removeIcc } = {}) {
+  const blob = await stripLossless(file, { removeIcc });
   if (!blob) return null;
   const [formatLabel, ext] = LABEL_BY_MIME[blob.type];
   return {
@@ -254,7 +255,7 @@ export async function processImage(file, bitmap, edit, opt) {
 
   const { canvas } = render(bitmap, edit, opt);
   const source = fmt.mime === 'image/jpeg' ? flatten(canvas) : canvas;
-  // Khử watermark ẩn: thêm nhiễu vào bản sao; chất lượng vẫn đo so với ảnh chưa nhiễu.
+  // Thêm nhiễu vào bản sao để đo chất lượng so với ảnh chưa thêm nhiễu.
   let target = source;
   if (opt.privacy === 'paranoid') {
     target = document.createElement('canvas');
@@ -264,6 +265,8 @@ export async function processImage(file, bitmap, edit, opt) {
     addGaussianNoise(target, NOISE_SIGMA[opt.noise] ?? NOISE_SIGMA.light);
   }
   let blob = await encode(target, fmt.mime, opt.quality);
+  // Some encoders attach an ICC profile or write container metadata of their own.
+  if (opt.removeIcc) blob = await stripLossless(blob, { removeIcc: true }) ?? blob;
   let visa = null;
   if (isVisaMode(opt)) {
     const lim = visaSize(opt).maxBytes;
@@ -272,15 +275,16 @@ export async function processImage(file, bitmap, edit, opt) {
     visa = { background: checkBackground(source, opt.bgColor ? [opt.bgColor] : undefined), jpeg: fmt.mime === 'image/jpeg', sizeOk: blob.size <= lim };
   }
 
-  const quality = fmt.lossy || target !== source ? await measureQuality(source, blob) : { ssim: 1, psnr: Infinity };
+  const output = FORMATS[formatKeyFromMime(blob.type)];
+  const quality = output.lossy || target !== source ? await measureQuality(source, blob) : { ssim: 1, psnr: Infinity };
 
   const origSize = file.size;
   const newSize = blob.size;
   return {
     blob,
-    mime: fmt.mime,
-    ext: fmt.ext,
-    formatLabel: fmt.label,
+    mime: blob.type,
+    ext: output.ext,
+    formatLabel: output.label,
     w: canvas.width,
     h: canvas.height,
     origW: bitmap.width,

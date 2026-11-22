@@ -1,6 +1,6 @@
 # PixPress — Nén · Đổi định dạng · Resize · Cắt ảnh · Xóa metadata AI
 
-> Hợp nhất tính năng của **ClearShot** (xóa metadata & dấu vết AI) từ 2026-09-24.
+Tính năng của **ClearShot** nằm trong tab **Xóa metadata** của PixPress, mở trực tiếp bằng đường dẫn `/#metadata`.
 
 > UI nền tảng: **PhongDang UI (PDUI) v1.6.0** · profile `tool` · triển khai trên **Cloudflare Workers (Static Assets)**.
 
@@ -15,7 +15,7 @@
 | 📐 **FitMode** — Resize | Cạnh dài tối đa, theo %, hoặc Rộng × Cao chính xác (có khóa tỷ lệ) |
 | 📘 **FB-HD 2048** | Một chạm: cạnh dài ≤ 2048 px, JPG 92% — cỡ Facebook giữ nét, không nén lại |
 | ✂️ **CropMode** — Cắt ảnh | Kéo thả khung cắt, tỷ lệ Tự do / Gốc / 1:1 / 4:5 / 16:9 / 9:16 / 3:2 / 3:4 / 1.91:1, xoay 90°, lật ngang |
-| 🛡️ **ClearMode** — Metadata & AI | Phát hiện rồi xóa EXIF, GPS, thiết bị, C2PA/Content Credentials, prompt AI (Midjourney, Stable Diffusion, ComfyUI…). 3 chế độ: *Xóa + nén*, *Chỉ xóa* (gỡ metadata trên byte, không nén lại — JPEG/PNG/WebP, giữ hồ sơ màu ICC), *Chống AI* (thêm nhiễu Gauss Nhẹ/Vừa/Mạnh phá watermark ẩn kiểu SynthID) |
+| 🛡️ **Xóa metadata** | Báo cáo EXIF, GPS, thiết bị, C2PA, prompt AI, XMP, IPTC, hồ sơ màu ICC và các khối phụ trước và sau khi xuất. Chọn *Chỉ xóa* trên JPEG, PNG và WebP, *Xóa + nén* để đổi định dạng/chất lượng, hoặc *Thêm nhiễu* để áp dụng nhiễu Gauss. |
 | 📱 **Ảnh iPhone** | Nhận HEIC/HEIF; Safari giải mã sẵn, Chrome/Firefox dùng libheif (WASM, `heic-to`) chỉ tải khi gặp ảnh HEIC |
 | 🙈 **Che vùng nhạy cảm** | Vẽ hình chữ nhật, elip hoặc tô cọ; hiệu ứng làm mờ, pixel hóa hoặc tô đen; áp trên ảnh gốc độ phân giải đầy đủ, xoay/lật theo ảnh (phím `B`) |
 | 🪪 **Ảnh thẻ Việt Nam** | JPG/JPEG, ≤ 2 MB, nhìn thẳng, không mũ, không kính. Hai khổ: **3×4 cm** cho hồ sơ giấy (CCCD, hộ chiếu, bằng lái, hồ sơ xin việc) → xuất 600×800 px; **4×6 cm** cho visa điện tử evisa.gov.vn → xuất 600×900 px. Chọn **nền ảnh** theo loại hồ sơ: *Trắng* (bắt buộc cho hộ chiếu, CCCD, evisa), *Xanh dương* / *Xanh đậm* (hồ sơ nội địa: xin việc, học sinh – sinh viên, bằng lái, bảo hiểm), hoặc giữ nguyên nền gốc. Khung cắt có hướng dẫn vị trí mặt, tự kiểm tra nền có đúng màu đã chọn |
@@ -26,6 +26,17 @@
 Ngoài ra: xử lý hàng loạt (≤ 30 ảnh, ≤ 50 MB/ảnh), dán ảnh bằng `Ctrl+V`, so sánh Trước/Sau bằng thanh trượt, tải từng ảnh hoặc cả lô `.zip`, sáng/tối đồng bộ `pd_theme`.
 
 Phím tắt: `C` bật/tắt cắt · `B` che vùng · `Enter` áp dụng · `Esc` hủy · phím mũi tên di chuyển khung cắt (giữ `Shift` để đi nhanh).
+
+## Xóa metadata
+
+1. Mở tab **Xóa metadata** và thêm một hoặc nhiều ảnh.
+2. **Chỉ xóa** gỡ các khối metadata của JPEG, PNG và WebP mà không nén lại dữ liệu ảnh. PixPress giữ ICC theo mặc định và có công tắc để bỏ hồ sơ màu. Với ảnh dựa vào hướng EXIF, có chỉnh sửa, hoặc dùng định dạng khác, PixPress chuyển sang mã hóa lại để giữ hướng và áp dụng chỉnh sửa. Khi mã hóa lại, ảnh động có thể chỉ còn một khung hình.
+3. **Xóa + nén** dùng định dạng và chất lượng đã chọn, giữ kích thước sau khi cắt. **Thêm nhiễu** áp dụng nhiễu Gauss nhẹ, vừa hoặc mạnh trước khi mã hóa.
+
+Bộ quét đọc bốn trường AI mới của [IPTC 2025.1](https://www.iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html) và nhãn loại nguồn ảnh trong XMP của JPEG, PNG, WebP. PixPress phát hiện khối [C2PA / Content Credentials](https://spec.c2pa.org/specifications/specifications/2.5/specs/ContentCredentials.html) trong JPEG, PNG, WebP, HEIF/HEIC và AVIF. Với HEIF/HEIC và AVIF, báo cáo metadata vẫn là kiểm tra một phần. PixPress xử lý ảnh trên thiết bị. Xác minh chữ ký C2PA, tham chiếu nguồn gốc bên ngoài và dấu nhúng trong điểm ảnh như SynthID cần công cụ riêng.
+4. Xem kết quả ở **Ảnh gốc** và **Ảnh xuất**, rồi tải từng ảnh hoặc cả lô ZIP.
+
+Các tab dùng chung hàng đợi và giữ chỉnh sửa đã áp dụng, kể cả vùng đã che.
 
 ## 🧠 Cách hoạt động
 
@@ -45,6 +56,7 @@ File → createImageBitmap (tự xoay theo EXIF) → xoay/lật → cắt → th
 cd PixPress
 pnpm install
 pnpm dev        # http://localhost:5173
+pnpm test       # kiểm tra xử lý metadata và chuyển hướng
 pnpm build      # xuất ra dist/
 pnpm run deploy     # build + wrangler deploy lên Cloudflare Workers
 ```
@@ -68,7 +80,8 @@ PixPress/
 │   ├── engine.js       # Giải mã, xoay/lật, cắt, resize, mã hóa
 │   ├── quality.js      # SSIM / PSNR + nhãn chất lượng
 │   ├── crop.js         # Khung cắt kéo-thả
-│   ├── metadata.js     # Phát hiện/xóa metadata & dấu vết AI (từ ClearShot)
+│   ├── metadata/      # Đọc cấu trúc ảnh, kiểm tra, gỡ metadata và thêm nhiễu
+│   ├── ui/metadata-report.js # Hiển thị báo cáo trước và sau khi xuất
 │   ├── redact.js       # Che vùng nhạy cảm (vẽ + áp hiệu ứng)
 │   ├── collage.js      # Ghép ảnh
 │   ├── ai.js           # AI trên máy: tìm mặt, phân tích mặt, tách nền (MediaPipe)
@@ -77,7 +90,9 @@ PixPress/
 ├── public/models/      # Mô hình AI (.tflite/.task) của MediaPipe
 ├── vite.config.js      # Đưa bộ chạy MediaPipe WASM vào bản build
 ├── vendor/pdui/        # PhongDang UI
-└── wrangler.jsonc
+├── worker/            # HTTP PixPress và chuyển hướng URL ClearShot cũ
+├── wrangler.jsonc
+└── wrangler.clearshot.jsonc
 ```
 
 ## 👨‍🏫 Tác giả
@@ -101,3 +116,14 @@ pnpm run deploy         # Wrangler tự build một lần trước khi deploy
 Health của Worker: `/api/health`. Giữ `pnpm dev` cho workflow frontend hiện có.
 Cấu hình domains và bindings nằm trong `wrangler.jsonc`; secrets dùng
 `pnpm exec wrangler secret put TEN_SECRET`, không đưa vào file assets.
+
+## Chuyển địa chỉ ClearShot sang PixPress
+
+Đưa bản PixPress mới lên `pixpress.classtools.vn` và kiểm tra `/#metadata` trước. Sau đó có thể cập nhật Worker `clearshot` để địa chỉ `clearshot.phongdang.io.vn` chuyển sang tab **Xóa metadata**:
+
+```bash
+pnpm check:redirect
+pnpm exec wrangler deploy --config wrangler.clearshot.jsonc
+```
+
+Worker chuyển hướng chỉ phục vụ URL cũ và endpoint `/api/health`. PixPress là ứng dụng duy nhất cần build.

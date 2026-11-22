@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -7,7 +7,7 @@ import path from 'node:path';
  * ảnh và mô hình AI không bao giờ đi qua máy chủ bên thứ ba. File chỉ được tải khi người dùng bấm tính năng AI.
  */
 const WASM_DIR = path.resolve('node_modules/@mediapipe/tasks-vision/wasm');
-const WASM_FILES = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm', 'vision_wasm_nosimd_internal.js', 'vision_wasm_nosimd_internal.wasm'];
+const WASM_FILES = readdirSync(WASM_DIR).filter(name => /^vision_wasm_\w+\.(?:js|wasm)$/.test(name));
 
 function mediapipeWasm() {
   return {
