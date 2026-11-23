@@ -11,8 +11,7 @@
     "preview": "vite preview",
     "deploy": "wrangler deploy",
     "dev:worker": "wrangler dev",
-    "check:worker": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
-    "check:redirect": "wrangler deploy --config wrangler.clearshot.jsonc --dry-run --outdir .wrangler/clearshot-dry-run"
+    "check:worker": "wrangler deploy --dry-run --outdir .wrangler/dry-run"
   },
   "devDependencies": {
     "vite": "^8.2.2",

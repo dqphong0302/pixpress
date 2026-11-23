@@ -90,9 +90,8 @@ PixPress/
 ├── public/models/      # Mô hình AI (.tflite/.task) của MediaPipe
 ├── vite.config.js      # Đưa bộ chạy MediaPipe WASM vào bản build
 ├── vendor/pdui/        # PhongDang UI
-├── worker/            # HTTP PixPress và chuyển hướng URL ClearShot cũ
-├── wrangler.jsonc
-└── wrangler.clearshot.jsonc
+├── worker/            # HTTP PixPress
+└── wrangler.jsonc
 ```
 
 ## 👨‍🏫 Tác giả
@@ -116,14 +115,3 @@ pnpm run deploy         # Wrangler tự build một lần trước khi deploy
 Health của Worker: `/api/health`. Giữ `pnpm dev` cho workflow frontend hiện có.
 Cấu hình domains và bindings nằm trong `wrangler.jsonc`; secrets dùng
 `pnpm exec wrangler secret put TEN_SECRET`, không đưa vào file assets.
-
-## Chuyển địa chỉ ClearShot sang PixPress
-
-Đưa bản PixPress mới lên `pixpress.classtools.vn` và kiểm tra `/#metadata` trước. Sau đó có thể cập nhật Worker `clearshot` để địa chỉ `clearshot.phongdang.io.vn` chuyển sang tab **Xóa metadata**:
-
-```bash
-pnpm check:redirect
-pnpm exec wrangler deploy --config wrangler.clearshot.jsonc
-```
-
-Worker chuyển hướng chỉ phục vụ URL cũ và endpoint `/api/health`. PixPress là ứng dụng duy nhất cần build.
