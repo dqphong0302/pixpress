@@ -13,6 +13,11 @@ import { openCollage } from './collage.js';
 import { analyzeFace, findFaces, personMask, visaCrop } from './ai.js';
 import { qualityGrade } from './quality.js';
 import { createCropper } from './crop.js';
+import { ADJUST_KEYS, NO_ADJUST, hasAdjust, toneCanvas, autoAdjust, straighten } from './adjust.js';
+import { hasWatermark } from './watermark.js';
+import { DEFAULT_NAME, outputName, uniqueName } from './output.js';
+import { createHistory } from './history.js';
+import { createViewer } from './view.js';
 
 const $ = id => document.getElementById(id);
 const toast = (msg, type = 'success') => window.PDUI?.Toast.show(msg, type, 3000);
@@ -20,20 +25,34 @@ const toast = (msg, type = 'success') => window.PDUI?.Toast.show(msg, type, 3000
 /* ---------------- Settings ---------------- */
 
 const PRESETS = {
-  none: { format: 'keep', quality: 92, resizeMode: 'none' },
-  fb: { format: 'jpeg', quality: 92, resizeMode: 'fb' },
-  web: { format: 'webp', quality: 80, resizeMode: 'max', maxSide: 1600 },
-  tiny: { format: 'webp', quality: 65, resizeMode: 'max', maxSide: 1280 }
+  none: { lossless: false, sizeMode: 'quality', format: 'keep', quality: 92, resizeMode: 'none', noiseLevel: 'none', wmKind: 'none' },
+  fb: { lossless: false, sizeMode: 'quality', format: 'jpeg', quality: 92, resizeMode: 'fb' },
+  web: { lossless: false, sizeMode: 'quality', format: 'webp', quality: 80, resizeMode: 'max', maxSide: 1600 },
+  tiny: { lossless: false, sizeMode: 'quality', format: 'webp', quality: 65, resizeMode: 'max', maxSide: 1280 }
 };
 
 // Mặc định: không dùng mẫu — giữ định dạng và kích thước gốc.
-const DEFAULTS = { privacy: 'lossless', noise: 'light', privacyFormat: 'keep', privacyQuality: 92, removeIcc: false, bg: 'none', format: 'keep', quality: 92, resizeMode: 'none', visaSize: '4x6', maxSide: 1920, percent: 50, exactW: 1200, exactH: 630, keepRatio: true };
+const DEFAULTS = { lossless: false, noiseLevel: 'none', removeIcc: false, bg: 'none', format: 'keep', quality: 92, resizeMode: 'none', visaSize: '4x6', maxSide: 1920, percent: 50, exactW: 1200, exactH: 630, keepRatio: true,
+  sizeMode: 'quality', targetKB: 200, namePattern: DEFAULT_NAME,
+  wmKind: 'none', wmText: '', wmColor: 'white', wmPos: 'br', wmSize: 5, wmOpacity: 70 };
+
+/** Các thiết lập được lưu trong một mẫu xuất. */
+const PRESET_KEYS = ['lossless', 'removeIcc', 'sizeMode', 'targetKB', 'format', 'quality', 'resizeMode', 'maxSide', 'percent', 'exactW', 'exactH', 'keepRatio',
+  'noiseLevel', 'namePattern', 'wmKind', 'wmText', 'wmColor', 'wmPos', 'wmSize', 'wmOpacity'];
+const PRESET_STORE = 'pixpress_presets';
+const LOGO_STORE = 'pixpress_logo';
+
+let userPresets = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(PRESET_STORE) || '[]');
+  if (Array.isArray(saved)) userPresets = saved.filter(p => typeof p?.name === 'string' && p.values && typeof p.values === 'object');
+} catch {}
 
 const STORE_KEY = 'pixpress_settings';
 
 let settings = { ...DEFAULTS };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch {}
-// Ảnh visa giờ là tab riêng; bỏ lựa chọn cũ đã lưu.
+// Ảnh thẻ chọn ở "Loại ảnh"; bỏ lựa chọn cũ đã lưu.
 if (settings.resizeMode === 'visa') settings.resizeMode = 'none';
 if (settings.visaSize !== '3x4' && settings.visaSize !== '4x6') settings.visaSize = '4x6';
 if (settings.bg !== 'none' && !BG_COLORS[settings.bg]) settings.bg = 'none';
@@ -45,33 +64,80 @@ function saveSettings() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch {}
 }
 
-/* ---------------- Tab công cụ ---------------- */
+/* ---------------- Loại ảnh & liên kết tắt ---------------- */
 
-const MODES = { edit: '', privacy: 'metadata', visa: 'visa', redact: 'che-vung' };
-let mode = Object.keys(MODES).find(m => MODES[m] && `#${MODES[m]}` === location.hash) || 'edit';
+/** Đang xuất ảnh thẻ? Không lưu lại, để lần mở sau luôn bắt đầu với ảnh thường. */
+let card = false;
+/** Mở sẵn công cụ che vùng cho ảnh đầu tiên (vào từ liên kết #che-vung). */
+let redactFirst = false;
+let revealMeta = false;
 
-/** Tùy chọn thực tế theo tab: tab visa luôn xuất JPG đúng khổ thẻ ≤ 2 MB, không phụ thuộc tùy chọn nén. */
-function opts() {
-  if (mode === 'privacy') {
-    return {
-      ...settings,
-      format: settings.privacyFormat,
-      quality: settings.privacyQuality,
-      resizeMode: 'none',
-      removeIcc: settings.privacy === 'lossless' && settings.removeIcc
-    };
+/** Liên kết cũ của từng tab vẫn dùng được: mở đúng công cụ trên trang chung. */
+function applyHash() {
+  if (location.hash === '#metadata') {
+    settings.lossless = true;
+    $('metaPanel').open = true;
+    // Chờ khung cuộn có kích thước rồi mới đưa mục Metadata vào tầm nhìn.
+    revealMeta = true;
+  } else if (location.hash === '#visa') {
+    setCard(true);
+  } else if (location.hash === '#che-vung') {
+    redactFirst = true;
   }
-  const common = { ...settings, privacy: 'clean', removeIcc: false };
-  if (mode !== 'visa') return common;
-  return { ...common, format: 'jpeg', quality: 92, resizeMode: settings.visaSize === '3x4' ? 'visa34' : 'visa' };
 }
+
+/** Mọi thiết lập cùng áp vào một lần xuất. Ảnh thẻ luôn là JPG đúng khổ, ≤ 2 MB. */
+function opts() {
+  const lossless = settings.lossless && !card;
+  const common = {
+    ...settings,
+    lossless,
+    privacy: settings.noiseLevel === 'none' ? 'clean' : 'paranoid',
+    noise: settings.noiseLevel,
+    targetBytes: settings.sizeMode === 'target' && !lossless && !card ? settings.targetKB * 1024 : 0,
+    watermark: card ? null : watermark(),
+    removeIcc: lossless && settings.removeIcc
+  };
+  if (card) return { ...common, format: 'jpeg', quality: 92, resizeMode: settings.visaSize === '3x4' ? 'visa34' : 'visa' };
+  // Khi buộc phải mã hóa lại (có chỉnh sửa) vẫn giữ định dạng và chất lượng cao.
+  return lossless ? { ...common, format: 'keep', quality: 95 } : common;
+}
+
+let logo = null;
+const watermark = () => (settings.wmKind === 'none' ? null : {
+  kind: settings.wmKind, text: settings.wmText, color: settings.wmColor, logo,
+  pos: settings.wmPos, size: settings.wmSize, opacity: settings.wmOpacity
+});
 
 /** Khổ thẻ đang chọn (mỗi khổ một tỷ lệ riêng: 3×4 = 0,75 · 4×6 = 2:3). */
 const visaRatio = () => { const s = visaSize(settings); return s.w / s.h; };
 
-function setVisaSize(size) {
-  changeSettings({ visaSize: size }, 0);
-  if (cropping && mode === 'visa') cropper.setAspect(visaRatio());
+/** Ảnh thường và ảnh thẻ có khung cắt riêng, nên đổi qua lại không mất khung đã chọn. */
+function setCard(next) {
+  if (next === card) return;
+  card = next;
+  for (const { edit } of items) [edit.crop, edit.otherCrop] = [edit.otherCrop ?? null, edit.crop];
+}
+
+/** Đổi loại ảnh: 'photo' · '3x4' · '4x6'. Giữ các vùng đã che và chỉnh sửa khác. */
+async function setKind(kind) {
+  const next = kind !== 'photo';
+  if (next === card && (!next || kind === settings.visaSize)) return;
+  if (redacting) exitRedact(true);
+  if (cropping) exitCrop(false);
+  setCard(next);
+  changeSettings(card ? { visaSize: kind } : {}, 0);
+  drawLive();
+  if (card) await openCardTool(active);
+}
+
+const cropFitsCard = it => Math.abs((it.edit.crop?.aspect ?? 0) - visaRatio()) < 0.002;
+
+/** Mở khung ảnh thẻ và tự căn mặt nếu ảnh chưa được cắt đúng khổ. */
+async function openCardTool(it) {
+  if (!it || cropFitsCard(it)) return;
+  await enterCrop();
+  if (cropping && card && active === it) alignFace();
 }
 
 function engineOptions() {
@@ -93,7 +159,6 @@ const fmtBytes = b => {
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`;
   return `${(b / 1024 / 1024).toFixed(2)} MB`;
 };
-const baseName = n => n.replace(/\.[^.]+$/, '') || 'image';
 const pctText = p => `${p >= 0 ? '−' : '+'}${Math.abs(p).toFixed(Math.abs(p) < 10 ? 1 : 0)}%`;
 
 /* ---------------- Processing queue ---------------- */
@@ -130,7 +195,6 @@ async function pump() {
 async function runItem(it) {
   it.status = 'busy';
   const run = it.runs;
-  const audit = mode === 'privacy';
   const options = engineOptions();
   const color = isVisaMode(options) ? bgColor() : null;
   const current = () => run === it.runs && items.includes(it);
@@ -141,8 +205,10 @@ async function runItem(it) {
     if (!current()) return;
     let res;
     let fallback = '';
-    if (options.privacy === 'lossless') {
-      if (it.edit.rotate || it.edit.flipH || it.edit.crop || it.edit.redact?.length) {
+    if (options.lossless) {
+      if (options.resizeMode !== 'none' || options.privacy === 'paranoid' || hasWatermark(options.watermark)
+        || it.edit.straighten || hasAdjust(it.edit.adjust)
+        || it.edit.rotate || it.edit.flipH || it.edit.crop || it.edit.redact?.length) {
         fallback = 'Đã xuất lại ảnh để áp dụng chỉnh sửa.';
       } else if (it.meta.orientation !== 1) {
         fallback = 'Đã xuất lại ảnh để giữ đúng hướng.';
@@ -157,10 +223,8 @@ async function runItem(it) {
     }
     if (color) await ensureBgMask(it);
     if (!current()) return;
-    res ??= await processImage(it.file, it.bitmap, { ...it.edit }, options.privacy === 'lossless'
-      ? { ...options, format: 'keep', resizeMode: 'none', quality: 0.95, privacy: 'clean' }
-      : { ...options, bgColor: color });
-    if (audit && current()) res.outputMeta = await scanMetadata(res.blob);
+    res ??= await processImage(it.file, it.bitmap, { ...it.edit }, { ...options, bgColor: color });
+    if (current()) res.outputMeta = await scanMetadata(res.blob);
     if (!current()) return;
     if (it.url) URL.revokeObjectURL(it.url);
     it.result = res;
@@ -239,7 +303,7 @@ function addFiles(fileList, { select: focus = false } = {}) {
   const accepted = [];
   for (const file of files.slice(0, room)) {
     if (file.size > LIMITS.maxFileSize) { toast(`${file.name} vượt quá 50 MB.`, 'warning'); continue; }
-    const it = { id: nextId++, file, name: file.name || `pasted-${Date.now()}.png`, bitmap: null, preview: null, thumb: '', edit: { rotate: 0, flipH: false, crop: null }, result: null, url: null, status: 'pending', runs: 0 };
+    const it = { id: nextId++, file, name: file.name || `pasted-${Date.now()}.png`, bitmap: null, preview: null, thumb: '', edit: blankEdit(), saved: snapshot(blankEdit()), result: null, url: null, status: 'pending', runs: 0 };
     items.push(it);
     accepted.push(it);
   }
@@ -305,6 +369,7 @@ function renderQueueItem(it) {
 function removeItem(it, { moveFocus = false } = {}) {
   items = items.filter(x => x !== it);
   pending.delete(it);
+  edits.forget(it);
   if (it.url) URL.revokeObjectURL(it.url);
   it.bitmap?.close();
   it.preview?.close();
@@ -326,7 +391,9 @@ function clearAll() {
   items.forEach(it => { if (it.url) URL.revokeObjectURL(it.url); it.bitmap?.close(); it.preview?.close(); });
   items = [];
   pending.clear();
+  edits.clear();
   active = null;
+  hideLive();
   $('queue').innerHTML = '';
   $('work').hidden = true;
   $('batch').hidden = true;
@@ -347,6 +414,7 @@ function updateSummary() {
   const status = processing && multiple ? `${ready}/${items.length} đã xử lý`
     : ready < items.length && !processing ? `${items.length - ready} ảnh lỗi` : '';
   if ($('sumCount').textContent !== status) $('sumCount').textContent = status;
+  $('adjustAll').hidden = !multiple;
   $('clearBtn').hidden = !multiple;
   $('zipBtn').hidden = !multiple;
   $('zipBtn').disabled = zipDownloading || !ready || processing || cropping || redacting;
@@ -362,6 +430,10 @@ function renderExport(it) {
   $('dlOneBtn').disabled = !ready;
   $('dlOneBtn').setAttribute('aria-label', `Tải ảnh ${it.name}`);
   $('compareBtn').disabled = !ready;
+  $('originalBtn').disabled = !it.preview || editing;
+  $('zoomGroup').hidden = editing;
+  syncHistory();
+  syncNameSample();
   $('exportTitle').textContent = it.name;
   $('exportTitle').title = it.name;
   $('exportInfo').textContent = ready
@@ -378,18 +450,27 @@ function select(it) {
   active = it;
   if (prev) renderQueueItem(prev);
   renderQueueItem(it);
+  hideLive();
+  viewer.fit();
   renderActive();
-  openModeTool();
+  syncAdjustUI();
+  $('queue').querySelector('.px-q.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (revealMeta) {
+    revealMeta = false;
+    requestAnimationFrame(() => { $('exportOptions').scrollTop = $('metaPanel').offsetTop - $('exportOptions').offsetTop; });
+  }
+  openStartTool();
 }
 
-/** Mỗi tab mở sẵn công cụ của nó: visa → khung 4×6 (tự căn mặt lần đầu), che vùng → lớp vẽ. */
-async function openModeTool() {
+/** Ảnh thẻ mở sẵn khung cắt (tự căn mặt một lần mỗi ảnh). */
+async function openStartTool() {
   const it = active;
   if (!it) return;
-  if (mode === 'visa' && !it.edit.crop) {
-    await enterCrop();
-    if (cropping && active === it && !it.autoAligned) { it.autoAligned = true; alignFace(); }
-  } else if (mode === 'redact' && !it.edit.redact) {
+  if (card && !it.edit.crop && !it.cardOpened) {
+    it.cardOpened = true;
+    await openCardTool(it);
+  } else if (redactFirst) {
+    redactFirst = false;
     enterRedact();
   }
 }
@@ -398,11 +479,21 @@ function renderActive() {
   const it = active;
   if (!it) return;
   const img = $('previewImg');
-  if (it.url && img.src !== it.url) img.src = it.url;
   const r = it.result;
+  if (it.url && img.src !== it.url) img.src = it.url;
+  if (it.status === 'done') {
+    // Giữ bản xem nhanh tới khi ảnh mới giải mã xong để không nháy ảnh cũ.
+    const url = it.url;
+    img.decode().catch(() => {}).then(() => {
+      if (active !== it || it.url !== url || it.status !== 'done' || dragging || holding) return;
+      viewer.setSize(it.result.w, it.result.h);
+      hideLive();
+    });
+  }
+  syncAdjustEnabled();
   $('busy').hidden = it.status !== 'pending' && it.status !== 'busy';
   renderExport(it);
-  if (mode === 'privacy') renderMetadataReport(it);
+  renderMetadataReport(it);
   if (!r) img.removeAttribute('src');
   const warn = $('warnNote');
   warn.hidden = true;
@@ -412,6 +503,7 @@ function renderActive() {
       warn.textContent = it.error;
       warn.hidden = false;
       img.removeAttribute('src');
+      hideLive();
     }
     return;
   }
@@ -433,9 +525,229 @@ function renderActive() {
     if (!r.visa.sizeOk) notes.push('Ảnh vượt 2 MB.');
     if (Math.min(r.origW, r.origH) < 600) notes.push('Ảnh gốc nhỏ, ảnh xuất có thể mờ.');
   }
-  if (mode === 'edit' && r.deltaPct < 0) notes.push('Ảnh xuất nặng hơn. Thử giảm chất lượng hoặc chọn WebP.');
+  if (r.fit && !r.fit.lossy) notes.push('PNG không nén theo dung lượng được. Hãy chọn JPG hoặc WebP.');
+  else if (r.fit && !r.fit.hit) notes.push(`Không đạt được ${settings.targetKB} KB với ảnh này.`);
+  else if (r.fit?.scaled) notes.push(`Đã thu nhỏ còn ${r.w} × ${r.h} px để đạt dung lượng.`);
+  if (!card && !settings.lossless && !r.fit && r.deltaPct < 0) notes.push('Ảnh xuất nặng hơn. Thử giảm chất lượng hoặc chọn WebP.');
 
   if (notes.length) { warn.textContent = notes.join(' '); warn.hidden = false; }
+}
+
+/* ---------------- Chỉnh sửa & lịch sử ---------------- */
+
+function blankEdit() {
+  return { rotate: 0, flipH: false, straighten: 0, crop: null, otherCrop: null, redact: null, adjust: null };
+}
+
+/** Trạng thái chỉnh sửa để so sánh và hoàn tác; tách riêng khung cắt ảnh thường và ảnh thẻ. */
+function snapshot(e) {
+  return structuredClone({
+    rotate: e.rotate, flipH: e.flipH, straighten: e.straighten, redact: e.redact?.length ? e.redact : null,
+    adjust: hasAdjust(e.adjust) ? e.adjust : null,
+    photo: (card ? e.otherCrop : e.crop) ?? null, card: (card ? e.crop : e.otherCrop) ?? null
+  });
+}
+
+const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const edits = createHistory(changes => {
+  for (const { target: it, state } of changes) {
+    const { photo, card: cardCrop, ...rest } = structuredClone(state);
+    it.edit = { ...rest, crop: card ? cardCrop : photo, otherCrop: card ? photo : cardCrop, bgMask: it.edit.bgMask };
+    it.saved = state;
+  }
+  const targets = changes.map(c => c.target);
+  if (!targets.includes(active)) select(targets[0]);
+  enqueue(targets);
+  syncAdjustUI();
+  drawLive();
+}, () => syncHistory());
+
+/** Ghi thay đổi vào lịch sử và xuất lại các ảnh thật sự đổi. */
+function commitEdits(list) {
+  const changes = [];
+  for (const it of list) {
+    const after = snapshot(it.edit);
+    if (sameState(it.saved, after)) continue;
+    changes.push({ target: it, before: it.saved, after });
+    it.saved = after;
+  }
+  if (!changes.length) { if (list.includes(active)) renderActive(); return; }
+  edits.push(changes);
+  enqueue(changes.map(c => c.target));
+  if (changes.some(c => c.target === active)) drawLive();
+}
+
+function undo() {
+  if (redacting) redactor.undo();
+  else if (!cropping) edits.undo();
+}
+
+function redo() {
+  if (!cropping && !redacting) edits.redo();
+}
+
+function resetEdits() {
+  if (!active || cropping || redacting) return;
+  active.edit = { ...blankEdit(), bgMask: active.edit.bgMask };
+  commitEdits([active]);
+  syncAdjustUI();
+}
+
+function syncHistory() {
+  const tool = cropping || redacting;
+  $('undoBtn').disabled = redacting ? false : tool || !edits.canUndo;
+  $('redoBtn').disabled = tool || !edits.canRedo;
+  $('resetBtn').disabled = tool || !active || sameState(active.saved, snapshot(blankEdit()));
+}
+
+/* ---------------- Xem nhanh & thu phóng ---------------- */
+
+let dragging = false;   // đang kéo một thanh trượt
+let holding = false;    // đang giữ nút xem ảnh trước khi chỉnh
+let liveFrame = 0;
+
+const viewer = createViewer($('stage'), $('view'), {
+  onZoom: k => { $('zoomPct').textContent = `${Math.round(k * 100)}%`; },
+  enabled: () => Boolean(active?.preview) && !cropping && !redacting
+});
+
+function hideLive() {
+  cancelAnimationFrame(liveFrame);
+  $('liveCanvas').hidden = true;
+  $('originalBadge').hidden = true;
+}
+
+/** Vẽ ngay kết quả từ bản xem trước thu nhỏ, không chờ xuất ảnh đủ độ phân giải. */
+function drawLive() {
+  cancelAnimationFrame(liveFrame);
+  liveFrame = requestAnimationFrame(() => {
+    const it = active;
+    if (!it?.preview || cropping || redacting) return;
+    const base = engineOptions();
+    const options = {
+      ...base,
+      ...(card ? {} : { resizeMode: 'max', maxSide: 1200 }),
+      bgColor: card && !holding ? bgColor() : null,
+      watermark: holding ? null : base.watermark
+    };
+    const edit = holding ? { ...it.edit, adjust: null, redact: null } : it.edit;
+    const { canvas } = render(it.preview, edit, options);
+    const live = $('liveCanvas');
+    live.width = canvas.width;
+    live.height = canvas.height;
+    live.getContext('2d').drawImage(canvas, 0, 0);
+    live.hidden = false;
+    $('originalBadge').hidden = !holding;
+    const r = it.result;
+    const same = r && Math.abs(r.w / r.h - canvas.width / canvas.height) < 0.01;
+    // Xem ảnh gốc thì giữ nguyên khung; đổi hình dạng thì ước lượng cỡ theo cạnh dài của lần xuất trước.
+    if (!holding && !same) {
+      const k = (r ? Math.max(r.w, r.h) : Math.max(it.bitmap.width, it.bitmap.height)) / Math.max(canvas.width, canvas.height);
+      viewer.setSize(canvas.width * k, canvas.height * k);
+    }
+  });
+}
+
+function holdOriginal(on) {
+  if (on === holding || (on && $('originalBtn').disabled)) return;
+  holding = on;
+  $('originalBtn').classList.toggle('on', on);
+  if (on || active?.status !== 'done') drawLive();
+  else hideLive();
+}
+
+/* ---------------- Màu và ánh sáng ---------------- */
+
+const adjustInputs = Object.fromEntries(ADJUST_KEYS.map(k => [k, document.querySelector(`[data-adjust="${k}"] input`)]));
+
+function fillRange(el) {
+  const at = v => ((v - el.min) / (el.max - el.min)) * 100;
+  const zero = Number(el.min) < 0 ? at(0) : 0;
+  const now = at(el.value);
+  el.style.setProperty('--from', `${Math.min(zero, now)}%`);
+  el.style.setProperty('--fill', `${Math.max(zero, now)}%`);
+}
+
+function syncAdjustUI() {
+  const a = active?.edit.adjust || NO_ADJUST;
+  for (const k of ADJUST_KEYS) {
+    adjustInputs[k].value = a[k];
+    adjustInputs[k].previousElementSibling.textContent = a[k] > 0 ? `+${a[k]}` : a[k];
+    fillRange(adjustInputs[k]);
+  }
+  $('adjustReset').disabled = !hasAdjust(a);
+}
+
+function syncAdjustEnabled() {
+  const on = Boolean(active?.preview);
+  for (const k of ADJUST_KEYS) adjustInputs[k].disabled = !on;
+  $('autoBtn').disabled = !on;
+}
+
+function setAdjust(patch, { commit = false } = {}) {
+  const it = active;
+  if (!it?.preview) return;
+  const next = { ...NO_ADJUST, ...it.edit.adjust, ...patch };
+  it.edit.adjust = hasAdjust(next) ? next : null;
+  syncAdjustUI();
+  if (cropping || redacting) refreshTool();      // ghi lịch sử khi đóng công cụ
+  else if (commit) commitEdits([it]);
+  else drawLive();
+}
+
+function autoTone() {
+  const it = active;
+  if (!it?.preview) return;
+  const k = Math.min(1, 400 / Math.max(it.preview.width, it.preview.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(it.preview.width * k));
+  c.height = Math.max(1, Math.round(it.preview.height * k));
+  const ctx = c.getContext('2d');
+  ctx.drawImage(it.preview, 0, 0, c.width, c.height);
+  const { brightness, contrast, warmth } = autoAdjust(ctx.getImageData(0, 0, c.width, c.height).data);
+  setAdjust({ brightness, contrast, warmth }, { commit: true });
+}
+
+function adjustAllItems() {
+  if (!active || cropping || redacting) return;
+  for (const it of items) it.edit.adjust = active.edit.adjust && { ...active.edit.adjust };
+  commitEdits(items);
+  toast(`Đã áp dụng cho ${items.length} ảnh.`);
+}
+
+function bindEditing() {
+  for (const k of ADJUST_KEYS) {
+    const el = adjustInputs[k];
+    el.addEventListener('input', () => { dragging = true; setAdjust({ [k]: Number(el.value) }); });
+    el.addEventListener('change', () => { dragging = false; setAdjust({ [k]: Number(el.value) }, { commit: true }); });
+    el.addEventListener('dblclick', () => setAdjust({ [k]: 0 }, { commit: true }));
+  }
+  $('autoBtn').addEventListener('click', autoTone);
+  $('adjustReset').addEventListener('click', () => setAdjust(NO_ADJUST, { commit: true }));
+  $('adjustAll').addEventListener('click', adjustAllItems);
+  $('undoBtn').addEventListener('click', undo);
+  $('redoBtn').addEventListener('click', redo);
+  $('resetBtn').addEventListener('click', resetEdits);
+  $('zoomIn').addEventListener('click', () => viewer.by(1.25));
+  $('zoomOut').addEventListener('click', () => viewer.by(0.8));
+  $('zoomPct').addEventListener('click', () => viewer.toggle());
+  const eye = $('originalBtn');
+  eye.addEventListener('pointerdown', () => holdOriginal(true));
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) eye.addEventListener(type, () => holdOriginal(false));
+  eye.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); holdOriginal(true); } });
+  eye.addEventListener('keyup', () => holdOriginal(false));
+  eye.addEventListener('contextmenu', e => e.preventDefault());
+  window.addEventListener('blur', () => holdOriginal(false));
+  $('straighten').addEventListener('input', e => {
+    if (!cropping || !active) return;
+    active.edit.straighten = Number(e.target.value);
+    refreshTool();
+  });
+  const keys = $('keysModal');
+  $('keysBtn').addEventListener('click', () => keys.showModal());
+  $('keysClose').addEventListener('click', () => keys.close());
+  keys.addEventListener('click', e => { if (e.target === keys) keys.close(); });
 }
 
 /* ---------------- Rotate / flip ---------------- */
@@ -449,34 +761,57 @@ function rotateCrop(c, cw) {
 
 function rotate(cw) {
   const it = active;
-  if (!it) return;
+  if (!it?.preview) return;
+  const live = cropping && !cropper.isFull ? rotateCrop(cropper.get(), cw) : null;
   // orient() xoay trước rồi lật, nên khi đang lật phải xoay ngược chiều để ảnh hiển thị quay đúng hướng.
   const d = cw ? 90 : -90;
   it.edit.rotate = (it.edit.rotate + (it.edit.flipH ? -d : d) + 360) % 360;
   it.edit.crop = rotateCrop(it.edit.crop, cw);
+  it.edit.otherCrop = rotateCrop(it.edit.otherCrop, cw);
   it.edit.redact = transformShapes(redacting ? redactor.shapes : it.edit.redact, cw ? 'cw' : 'ccw');
-  afterEdit(it);
+  afterEdit(it, live);
 }
 
 function flip() {
   const it = active;
-  if (!it) return;
+  if (!it?.preview) return;
+  const c0 = cropping && !cropper.isFull ? cropper.get() : null;
   it.edit.flipH = !it.edit.flipH;
-  const c = it.edit.crop;
-  if (c) it.edit.crop = { ...c, x: 1 - c.x - c.w };
+  // Lật gương thì góc nghiêng cũng đổi chiều.
+  it.edit.straighten = -it.edit.straighten || 0;
+  for (const key of ['crop', 'otherCrop']) {
+    const c = it.edit[key];
+    if (c) it.edit[key] = { ...c, x: 1 - c.x - c.w };
+  }
   it.edit.redact = transformShapes(redacting ? redactor.shapes : it.edit.redact, 'flip');
-  afterEdit(it);
+  afterEdit(it, c0 && { ...c0, x: 1 - c0.x - c0.w });
 }
 
-function afterEdit(it) {
-  if (redacting) {
-    loadRedactor(it);
-  } else if (cropping) {
-    const pendingCrop = cropper.isFull ? null : cropper.get();
-    loadCropper(it, pendingCrop);
-  } else {
-    enqueue([it]);
-  }
+/** @param crop khung đang kéo dở, đã xoay/lật theo ảnh */
+function afterEdit(it, crop) {
+  if (redacting) loadRedactor(it);
+  else if (cropping) {
+    // Ảnh thẻ luôn giữ tỷ lệ dọc của khổ thẻ, nên xoay ảnh thì đặt lại khung.
+    loadCropper(it, card && crop && Math.abs(crop.aspect - visaRatio()) > 0.002 ? null : crop);
+  } else commitEdits([it]);
+}
+
+/** Vẽ lại ảnh nền của công cụ đang mở, giữ khung cắt hoặc vùng che đang làm dở. */
+function refreshTool() {
+  if (redacting) loadRedactor(active, redactor.shapes);
+  else if (cropping) loadCropper(active, cropper.isFull ? null : cropper.get());
+}
+
+/** Bản xem trước đã xoay/lật và chỉnh màu; tùy chọn thêm vùng che và xoay nghiêng. */
+function toolImage(it, { redact = false, angle = false } = {}) {
+  const c = toneCanvas(orient(it.preview, it.edit.rotate, it.edit.flipH), it.edit.adjust);
+  if (redact) applyRedactions(c, it.edit.redact);
+  return angle ? straighten(c, it.edit.straighten) : c;
+}
+
+/** Hủy công cụ: trả lại hình học và vùng che, giữ phần chỉnh màu làm trong lúc mở công cụ. */
+function restoreGeometry(it, backup) {
+  for (const k of ['rotate', 'flipH', 'straighten', 'crop', 'otherCrop', 'redact']) it.edit[k] = backup[k];
 }
 
 /* ---------------- Crop ---------------- */
@@ -491,8 +826,8 @@ function realOriented(it) {
 }
 
 function syncFaceGuide() {
-  cropper?.setGuide(mode === 'visa');
-  $('aiAlignBtn').hidden = mode !== 'visa';
+  cropper?.setGuide(card);
+  $('aiAlignBtn').hidden = !card;
 }
 
 /** Nút AI: bật trạng thái đang chạy, báo lỗi dễ hiểu (lần đầu cần tải ~12 MB). */
@@ -518,9 +853,9 @@ async function alignFace() {
   const status = $('faceAlignStatus');
   status.hidden = true;
   await runAi($('aiAlignBtn'), 'Tự căn mặt', async () => {
-    const prev = orient(it.preview, it.edit.rotate, it.edit.flipH);
-    const face = await analyzeFace(prev);
-    if (active !== it || !cropping) return;
+    const angle = it.edit.straighten;
+    const face = await analyzeFace(straighten(orient(it.preview, it.edit.rotate, it.edit.flipH), angle));
+    if (active !== it || !cropping || angle !== it.edit.straighten) return;
     status.hidden = false;
     if (!face) {
       status.textContent = 'Không thấy khuôn mặt. Bạn có thể tự căn khung.';
@@ -529,7 +864,7 @@ async function alignFace() {
     it.faceCheck = face;
     const real = realOriented(it);
     const crop = visaCrop(face, real.w, real.h, visaRatio());
-    cropper.load(applyRedactions(prev, it.edit.redact), crop, crop.aspect, real.w, real.h);
+    cropper.load(toolImage(it, { redact: true, angle: true }), crop, crop.aspect, real.w, real.h);
     syncFaceGuide();
     it.faceTight = crop.fitted;
     status.textContent = crop.fitted ? 'Ảnh chụp gần. Hãy chừa khoảng trống trên đầu.' : 'Đã căn mặt. Kiểm tra rồi bấm Áp dụng.';
@@ -538,9 +873,9 @@ async function alignFace() {
 
 function loadCropper(it, crop) {
   // Hiện luôn các vùng đã che để khung cắt khớp với ảnh xuất.
-  const prev = applyRedactions(orient(it.preview, it.edit.rotate, it.edit.flipH), it.edit.redact);
+  const prev = toolImage(it, { redact: true, angle: true });
   const real = realOriented(it);
-  let aspect = mode === 'visa' ? visaRatio() : aspectValue($('aspectChips').querySelector('.on')?.dataset.a || 'free', real);
+  let aspect = card ? visaRatio() : aspectValue($('aspectChips').querySelector('.on')?.dataset.a || 'free', real);
   if (crop?.aspect) {
     // Giữ khóa tỷ lệ của lần cắt trước và đánh dấu đúng nút tỷ lệ.
     aspect = crop.aspect;
@@ -548,6 +883,9 @@ function loadCropper(it, crop) {
     $('aspectChips').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === match));
   }
   cropper.load(prev, crop, aspect, real.w, real.h);
+  $('straighten').value = it.edit.straighten;
+  $('straightenOut').textContent = `${it.edit.straighten.toFixed(1).replace('.0', '').replace('.', ',')}°`;
+  fillRange($('straighten'));
   syncFaceGuide();
 }
 
@@ -559,25 +897,27 @@ function aspectValue(a, real) {
 
 async function enterCrop() {
   const it = active;
-  if (!it || cropping || mode === 'privacy') return;
+  if (!it || cropping) return;
   if (redacting) exitRedact(true);
-  const requestedMode = mode;
+  const requestedCard = card;
   if (!it.preview) {
     try { await loadBitmap(it); } catch { return; }
   }
-  if (active !== it || mode !== requestedMode || cropping) return;
+  if (active !== it || card !== requestedCard || cropping) return;
   cropping = true;
   cropBackup = { ...it.edit, crop: it.edit.crop && { ...it.edit.crop } };
   cropper ??= createCropper($('cropHost'));
-  // Tab ảnh thẻ chọn sẵn khổ đang xuất (3×4 hoặc 4×6) kèm hướng dẫn vị trí khuôn mặt.
+  // Ảnh thẻ chọn sẵn khổ đang xuất (3×4 hoặc 4×6) kèm hướng dẫn vị trí khuôn mặt.
   $('aspectChips').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === 'free'));
   $('faceAlignStatus').hidden = true;
   $('cropHost').hidden = false;
-  $('previewImg').hidden = true;
+  hideLive();
+  $('view').hidden = true;
   $('cropBar').hidden = false;
   $('cropBtn').classList.add('on');
   $('stage').classList.add('px-stage--crop');
-  const keep = mode !== 'visa' || Math.abs((it.edit.crop?.aspect ?? 0) - visaRatio()) < 0.002;
+  viewer.refresh();
+  const keep = !card || cropFitsCard(it);
   loadCropper(it, keep ? it.edit.crop : null);
   renderExport(it);
   updateSummary();
@@ -588,19 +928,15 @@ function exitCrop(apply) {
   const it = active;
   cropping = false;
   $('cropHost').hidden = true;
-  $('previewImg').hidden = false;
+  $('view').hidden = false;
+  viewer.refresh();
   $('cropBar').hidden = true;
   $('cropBtn').classList.remove('on');
   $('stage').classList.remove('px-stage--crop');
   if (!it) return;
-  if (apply) {
-    it.edit.crop = cropper.isFull ? null : cropper.get();
-    enqueue([it]);
-  } else if (cropBackup) {
-    const changed = cropBackup.rotate !== it.edit.rotate || cropBackup.flipH !== it.edit.flipH;
-    it.edit = cropBackup;
-    if (changed) enqueue([it]);
-  }
+  if (apply) it.edit.crop = cropper.isFull ? null : cropper.get();
+  else if (cropBackup) restoreGeometry(it, cropBackup);
+  commitEdits([it]);
   cropBackup = null;
   renderExport(it);
   updateSummary();
@@ -614,22 +950,23 @@ let redactBackup = null;
 const redactTool = { tool: 'rect', effect: 'blur', brush: 0.04 };
 
 function loadRedactor(it, shapes = it.edit.redact) {
-  redactor.load(orient(it.preview, it.edit.rotate, it.edit.flipH), shapes);
+  redactor.load(toolImage(it), shapes);
 }
 
 async function enterRedact() {
   const it = active;
-  if (!it || redacting || mode !== 'redact') return;
+  if (!it || redacting) return;
   if (cropping) exitCrop(true);
   if (!it.preview) {
     try { await loadBitmap(it); } catch { return; }
   }
-  if (active !== it || mode !== 'redact' || redacting) return;
+  if (active !== it || redacting) return;
   redacting = true;
   redactBackup = { ...it.edit };
   redactor ??= createRedactor($('redactHost'), () => redactTool);
   $('redactHost').hidden = false;
-  $('previewImg').hidden = true;
+  hideLive();
+  $('view').hidden = true;
   $('redactBar').hidden = false;
   $('redactBtn').classList.add('on');
   $('stage').classList.add('px-stage--crop');
@@ -644,20 +981,15 @@ function exitRedact(apply) {
   const it = active;
   redacting = false;
   $('redactHost').hidden = true;
-  $('previewImg').hidden = false;
+  $('view').hidden = false;
+  viewer.refresh();
   $('redactBar').hidden = true;
   $('redactBtn').classList.remove('on');
   $('stage').classList.remove('px-stage--crop');
   if (!it) return;
-  if (apply) {
-    const shapes = redactor.shapes;
-    it.edit.redact = shapes.length ? shapes : null;
-    enqueue([it]);
-  } else if (redactBackup) {
-    const changed = redactBackup.rotate !== it.edit.rotate || redactBackup.flipH !== it.edit.flipH;
-    it.edit = redactBackup;
-    if (changed) enqueue([it]);
-  }
+  if (apply) it.edit.redact = redactor.shapes.length ? redactor.shapes : null;
+  else if (redactBackup) restoreGeometry(it, redactBackup);
+  commitEdits([it]);
   redactBackup = null;
   renderExport(it);
   updateSummary();
@@ -693,12 +1025,6 @@ function syncRedactBar() {
 
 /* ---------------- Settings UI ---------------- */
 
-const PRIVACY_HINT = {
-  clean: 'Giữ kích thước, có thể đổi định dạng và chất lượng.',
-  lossless: 'Giữ chất lượng ảnh JPG, PNG và WebP khi có thể.',
-  paranoid: 'Thêm hạt vào điểm ảnh. Mức cao làm ảnh sần hơn.'
-};
-
 /** Ảnh mẫu 3×4 / 4×6: cùng cao 300, khác bề ngang — co giãn ngang để mắt vẫn nằm ở vạch 1/3. */
 function syncVisaSample() {
   const size = visaSize(settings);
@@ -713,21 +1039,21 @@ function syncVisaSample() {
 }
 
 function syncSettingsUI() {
-  $('privacySeg').querySelectorAll('button').forEach(b => {
-    b.classList.toggle('on', b.dataset.v === settings.privacy);
-    b.setAttribute('aria-pressed', String(b.dataset.v === settings.privacy));
-  });
-  $('privacyHint').textContent = PRIVACY_HINT[settings.privacy] || PRIVACY_HINT.clean;
-  $('noiseRow').hidden = settings.privacy !== 'paranoid';
-  $('noiseSeg').querySelectorAll('button').forEach(b => {
-    b.classList.toggle('on', b.dataset.v === settings.noise);
-    b.setAttribute('aria-pressed', String(b.dataset.v === settings.noise));
-  });
-  const lossless = mode === 'privacy' && settings.privacy === 'lossless';
-  $('iccRow').hidden = !lossless;
+  document.body.classList.toggle('px-card', card);
+  const kind = card ? settings.visaSize : 'photo';
+  for (const [id, value] of [['kindSeg', kind], ['noiseSeg', settings.noiseLevel], ['sizeModeSeg', settings.sizeMode],
+    ['wmKindSeg', settings.wmKind], ['wmColorSeg', settings.wmColor], ['wmPosSeg', settings.wmPos]]) {
+    $(id).querySelectorAll('button').forEach(b => {
+      b.classList.toggle('on', b.dataset.v === value);
+      b.setAttribute('aria-pressed', String(b.dataset.v === value));
+    });
+  }
+  $('noiseHint').hidden = settings.noiseLevel === 'none';
+  $('lossless').checked = settings.lossless;
+  $('iccRow').hidden = !settings.lossless;
   $('removeIcc').checked = settings.removeIcc;
-  $('groupFormat').hidden = lossless;
-  $('qualityGroup').hidden = lossless;
+  $('groupFormat').hidden = settings.lossless;
+  $('qualityGroup').hidden = settings.lossless;
   const { format, quality } = opts();
   $('fmtSeg').querySelectorAll('button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === format);
@@ -736,7 +1062,27 @@ function syncSettingsUI() {
   $('quality').value = quality;
   syncRangeFill();
   $('qualityOut').textContent = `${quality}%`;
-  $('qualityGroup').classList.toggle('px-dim', format === 'png');
+  const byTarget = settings.sizeMode === 'target';
+  $('qualityRow').hidden = byTarget;
+  $('targetRow').hidden = !byTarget;
+  $('targetKB').value = settings.targetKB;
+  $('wmTextRow').hidden = settings.wmKind !== 'text';
+  $('wmLogoRow').hidden = settings.wmKind !== 'logo';
+  $('wmCommon').hidden = settings.wmKind === 'none';
+  $('wmLogoStatus').textContent = logo ? 'Đã có logo.' : 'PNG nền trong cho kết quả đẹp nhất.';
+  if (document.activeElement !== $('wmText')) $('wmText').value = settings.wmText;
+  if (document.activeElement !== $('namePattern')) $('namePattern').value = settings.namePattern;
+  for (const [id, key] of [['wmSize', 'wmSize'], ['wmOpacity', 'wmOpacity']]) {
+    $(id).value = settings[key];
+    $(`${id}Out`).textContent = `${settings[key]}%`;
+    fillRange($(id));
+  }
+  // Mục thu gọn vẫn cho thấy thiết lập đang bật.
+  $('sizeNote').textContent = { fb: '2048 px', max: `≤ ${settings.maxSide} px`, percent: `${settings.percent}%`, exact: settings.keepRatio ? `Rộng ${settings.exactW} px` : `${settings.exactW} × ${settings.exactH}` }[settings.resizeMode] || '';
+  $('markNote').textContent = { text: settings.wmText.trim() ? 'Chữ' : 'Chưa nhập chữ', logo: logo ? 'Logo' : 'Chưa chọn logo' }[settings.wmKind] || '';
+  $('noiseNote').textContent = { light: 'Nhẹ', medium: 'Vừa', strong: 'Mạnh' }[settings.noiseLevel] || '';
+  syncNameSample();
+  $('qualityRow').classList.toggle('px-dim', format === 'png');
   $('quality').disabled = format === 'png';
   $('resizeMode').value = settings.resizeMode;
   document.querySelectorAll('.px-sub').forEach(el => { el.hidden = el.dataset.for !== settings.resizeMode; });
@@ -747,12 +1093,10 @@ function syncSettingsUI() {
     const c = BG_COLORS[b.dataset.b];
     b.style.setProperty('--dot', c || 'transparent');
   });
-  $('visaSizeSeg').querySelectorAll('button').forEach(b => {
-    b.classList.toggle('on', b.dataset.v === settings.visaSize);
-    b.setAttribute('aria-pressed', String(b.dataset.v === settings.visaSize));
-  });
   syncVisaSample();
-  $('cropBtn').dataset.tip = mode === 'visa' ? `Căn khung ${settings.visaSize === '3x4' ? '3×4' : '4×6'} · C` : 'Cắt · C';
+  $('cropLabel').textContent = card ? 'Căn khung' : 'Cắt';
+  $('cropBtn').setAttribute('aria-label', card ? 'Căn khung ảnh thẻ' : 'Cắt ảnh');
+  $('cropBtn').title = card ? `Căn khung ${settings.visaSize === '3x4' ? '3×4' : '4×6'} (C)` : 'Cắt và xoay nghiêng (C)';
   $('maxSide').value = settings.maxSide;
   $('percent').value = settings.percent;
   $('exactW').value = settings.exactW;
@@ -760,15 +1104,128 @@ function syncSettingsUI() {
   $('exactH').disabled = settings.keepRatio;
   $('keepRatio').checked = settings.keepRatio;
 
-  const match = Object.entries(PRESETS).find(([, preset]) => Object.entries(preset).every(([k, v]) => settings[k] === v));
-  $('presets').value = match?.[0] ?? 'custom';
+  const own = userPresets.findIndex(p => PRESET_KEYS.every(k => (p.values[k] ?? DEFAULTS[k]) === settings[k]));
+  const builtin = Object.entries(PRESETS).find(([, preset]) => Object.entries(preset).every(([k, v]) => settings[k] === v));
+  $('presets').value = own >= 0 ? `user:${own}` : builtin?.[0] ?? 'custom';
+  $('presetDelete').hidden = own < 0;
 }
 
-function syncRangeFill() {
-  const el = $('quality');
-  const pct = ((el.value - el.min) / (el.max - el.min)) * 100;
-  el.style.setProperty('--fill', `${pct}%`);
+/* ---------------- Mẫu xuất, logo, tên file ---------------- */
+
+function renderUserPresets() {
+  $('userPresets').replaceChildren(...userPresets.map((p, i) => new Option(p.name, `user:${i}`)));
+  $('userPresets').hidden = !userPresets.length;
 }
+
+function storeUserPresets(next) {
+  try {
+    localStorage.setItem(PRESET_STORE, JSON.stringify(next));
+  } catch {
+    toast('Trình duyệt không cho lưu mẫu.', 'error');
+    return false;
+  }
+  userPresets = next;
+  renderUserPresets();
+  syncSettingsUI();
+  return true;
+}
+
+function savePreset(name) {
+  const values = Object.fromEntries(PRESET_KEYS.map(k => [k, settings[k]]));
+  // Trùng tên thì cập nhật mẫu cũ; trùng thiết lập thì chỉ giữ tên mới.
+  const rest = userPresets.filter(p => p.name !== name && !PRESET_KEYS.every(k => p.values[k] === values[k]));
+  return storeUserPresets([...rest, { name, values }]);
+}
+
+/** Thu nhỏ logo về ≤ 512 px và lưu trên máy để lần sau dùng lại. */
+async function setLogo(src, { save = false } = {}) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const k = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * k));
+  c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  logo = await createImageBitmap(c);
+  if (save) {
+    try { localStorage.setItem(LOGO_STORE, c.toDataURL('image/png')); } catch { toast('Logo dùng được trong lần này nhưng không lưu lại được.', 'info'); }
+  }
+}
+
+const outTag = r => (r.visa ? `the-${settings.visaSize}` : r.lossless ? 'sach-metadata' : 'pixpress');
+
+function syncNameSample() {
+  const r = active?.status === 'done' ? active.result : null;
+  $('nameSample').textContent = r ? outName(active) : outputName(settings.namePattern, { name: active?.name || 'anh.jpg', index: 1, w: 1200, h: 800, tag: 'pixpress', ext: 'jpg' });
+}
+
+function bindExtras() {
+  $('presetSave').addEventListener('click', () => {
+    $('presetForm').hidden = !$('presetForm').hidden;
+    if (!$('presetForm').hidden) $('presetName').focus();
+  });
+  $('presetForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('presetName').value.trim();
+    if (!name || !savePreset(name)) return;
+    $('presetName').value = '';
+    $('presetForm').hidden = true;
+    $('presets').focus();
+    toast(`Đã lưu mẫu “${name}”.`);
+  });
+  $('presetDelete').addEventListener('click', () => {
+    const [kind, i] = $('presets').value.split(':');
+    if (kind === 'user') storeUserPresets(userPresets.filter((_, n) => n !== Number(i)));
+  });
+
+  const setMark = (patch, delay) => { changeSettings(patch, delay); drawLive(); };
+  for (const [id, key] of [['wmKindSeg', 'wmKind'], ['wmColorSeg', 'wmColor'], ['wmPosSeg', 'wmPos']]) {
+    $(id).addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b) setMark({ [key]: b.dataset.v }, 0);
+    });
+  }
+  $('wmText').addEventListener('input', e => setMark({ wmText: e.target.value }, 500));
+  for (const id of ['wmSize', 'wmOpacity']) $(id).addEventListener('input', e => setMark({ [id]: Number(e.target.value) }, 350));
+  $('wmLogoBtn').addEventListener('click', () => $('wmLogoInput').click());
+  $('wmLogoInput').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    try {
+      await setLogo(url, { save: true });
+      setMark({}, 0);
+    } catch {
+      toast('Không đọc được logo này.', 'error');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  $('namePattern').addEventListener('input', e => {
+    settings.namePattern = e.target.value;
+    saveSettings();
+    syncSettingsUI();
+  });
+  $('namePattern').addEventListener('blur', () => {
+    if (!settings.namePattern.trim()) { settings.namePattern = DEFAULT_NAME; saveSettings(); }
+    syncSettingsUI();
+  });
+  $('nameTokens').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const el = $('namePattern');
+    el.focus();
+    el.setRangeText(b.dataset.token, el.selectionStart, el.selectionEnd, 'end');
+    el.dispatchEvent(new Event('input'));
+  });
+}
+
+const syncRangeFill = () => fillRange($('quality'));
 
 let debounce = null;
 function changeSettings(patch, delay = 250) {
@@ -784,35 +1241,39 @@ function changeSettings(patch, delay = 250) {
 
 function bindSettings() {
   $('removeIcc').addEventListener('change', e => changeSettings({ removeIcc: e.target.checked }, 0));
-  $('privacySeg').addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (b) changeSettings({ privacy: b.dataset.v }, 0);
-  });
+  $('lossless').addEventListener('change', e => changeSettings({ lossless: e.target.checked }, 0));
   $('noiseSeg').addEventListener('click', e => {
     const b = e.target.closest('button');
-    if (b) changeSettings({ noise: b.dataset.v }, 0);
+    if (b) changeSettings({ noiseLevel: b.dataset.v }, 0);
   });
   $('presets').addEventListener('change', e => {
-    const preset = PRESETS[e.target.value];
-    if (preset) changeSettings(preset, 0);
+    const [kind, i] = e.target.value.split(':');
+    const own = kind === 'user' && userPresets[Number(i)];
+    const preset = own ? Object.fromEntries(PRESET_KEYS.map(k => [k, own.values[k] ?? DEFAULTS[k]])) : PRESETS[kind];
+    if (preset) { changeSettings(preset, 0); drawLive(); }
   });
   $('fmtSeg').addEventListener('click', e => {
     const b = e.target.closest('button');
-    if (b && !b.disabled) changeSettings({ [mode === 'privacy' ? 'privacyFormat' : 'format']: b.dataset.v }, 0);
+    if (b && !b.disabled) changeSettings({ format: b.dataset.v }, 0);
   });
   $('quality').addEventListener('input', e => {
     $('qualityOut').textContent = `${e.target.value}%`;
     syncRangeFill();
-    changeSettings({ [mode === 'privacy' ? 'privacyQuality' : 'quality']: Number(e.target.value) }, 350);
+    changeSettings({ quality: Number(e.target.value) }, 350);
   });
   $('resizeMode').addEventListener('change', e => changeSettings({ resizeMode: e.target.value }, 0));
-  $('visaSizeSeg').addEventListener('click', e => {
+  $('kindSeg').addEventListener('click', e => {
     const b = e.target.closest('button');
-    if (b) setVisaSize(b.dataset.v);
+    if (b) setKind(b.dataset.v);
   });
   const num = (id, key, min, max) => $(id).addEventListener('change', e => {
     const v = Math.min(max, Math.max(min, Math.round(Number(e.target.value) || min)));
     changeSettings({ [key]: v });
+  });
+  num('targetKB', 'targetKB', 5, 20000);
+  $('sizeModeSeg').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) changeSettings({ sizeMode: b.dataset.v }, 0);
   });
   num('maxSide', 'maxSide', 16, 16000);
   num('percent', 'percent', 1, 100);
@@ -824,8 +1285,8 @@ function bindSettings() {
 /* ---------------- Downloads ---------------- */
 
 function outName(it) {
-  const tag = it.result.visa ? `the-${settings.visaSize}` : mode === 'privacy' ? 'sach-metadata' : 'pixpress';
-  return `${baseName(it.name)}-${tag}.${it.result.ext}`;
+  const r = it.result;
+  return outputName(settings.namePattern, { name: it.name, index: items.indexOf(it) + 1, w: r.w, h: r.h, tag: outTag(r), ext: r.ext });
 }
 
 function downloadBlob(blob, name) {
@@ -854,9 +1315,7 @@ async function downloadZip() {
     const zip = new JSZip();
     const used = new Set();
     for (const it of done) {
-      let name = outName(it);
-      for (let n = 2; used.has(name); n++) name = `${baseName(it.name)}-pixpress-${n}.${it.result.ext}`;
-      used.add(name);
+      const name = uniqueName(outName(it), used);
       zip.file(name, it.result.blob);
     }
     const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
@@ -976,6 +1435,7 @@ function bindInput() {
 }
 
 function bindTools() {
+  document.addEventListener('keyup', e => { if (e.key === '\\') holdOriginal(false); });
   $('cropBtn').addEventListener('click', () => (cropping ? exitCrop(true) : enterCrop()));
   $('rotLBtn').addEventListener('click', () => rotate(false));
   $('rotRBtn').addEventListener('click', () => rotate(true));
@@ -1014,7 +1474,8 @@ function bindTools() {
       syncRedactBar();
     });
   }
-  $('brushSize').addEventListener('input', e => { redactTool.brush = Number(e.target.value) / 1000; });
+  fillRange($('brushSize'));
+  $('brushSize').addEventListener('input', e => { redactTool.brush = Number(e.target.value) / 1000; fillRange(e.target); });
   $('collageBtn').addEventListener('click', async () => {
     // Ghép cần ảnh đã giải mã; giải mã những ảnh còn đang chờ.
     await Promise.all(items.filter(it => !it.bitmap).map(it => loadBitmap(it).catch(() => {})));
@@ -1026,77 +1487,46 @@ function bindTools() {
   $('aiFacesBtn').addEventListener('click', blurFaces);
   $('bgSeg').addEventListener('click', e => {
     const b = e.target.closest('button');
-    if (b) changeSettings({ bg: b.dataset.b }, 0);
+    if (b) { changeSettings({ bg: b.dataset.b }, 0); drawLive(); }
   });
   $('zipBtn').addEventListener('click', downloadZip);
   $('clearBtn').addEventListener('click', clearAll);
 
   document.addEventListener('keydown', e => {
     if (document.querySelector('.px-modal[open]')) return;
-    if (e.defaultPrevented || e.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (e.defaultPrevented) return;
+    const field = e.target.closest?.('input, select, textarea, [contenteditable]');
+    const typing = field && !field.matches('[type="range"], [type="checkbox"], select');
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') { e.preventDefault(); return k === 'y' || e.shiftKey ? redo() : undo(); }
+    }
+    if (field) return;
     if (e.key === 'Enter' && e.target.closest?.('button, summary, a')) return;
     if (redacting && e.key === 'Escape') return exitRedact(false);
     if (redacting && e.key === 'Enter') return exitRedact(true);
     if (cropping && e.key === 'Escape') return exitCrop(false);
-    if (!cropping && !redacting && active && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return removeItem(active); }
     if (cropping && e.key === 'Enter') return exitCrop(true);
     if (!active || e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.key === 'c' || e.key === 'C') && (mode === 'edit' || mode === 'visa')) cropping ? exitCrop(true) : enterCrop();
-    if ((e.key === 'b' || e.key === 'B') && mode === 'redact') redacting ? exitRedact(true) : enterRedact();
+    const k = e.key.toLowerCase();
+    if (k === 'c') return void (cropping ? exitCrop(true) : enterCrop());
+    if (k === 'b') return void (redacting ? exitRedact(true) : enterRedact());
+    if (k === 'r') return rotate(!e.shiftKey);
+    if (k === 'h') return flip();
+    if (k === '?') return $('keysModal').showModal();
+    if (cropping || redacting) return;
+    if (k === 'delete' || k === 'backspace') { e.preventDefault(); return removeItem(active); }
+    if (k === '+' || k === '=') return viewer.by(1.25);
+    if (k === '-') return viewer.by(0.8);
+    if (k === '0') return viewer.fit();
+    if (k === '1') return viewer.actual();
+    if (k === '\\') return holdOriginal(true);
+    if (k === 'd') return downloadOne(active);
+    if (k === 'arrowleft' || k === 'arrowright') {
+      const next = items[items.indexOf(active) + (k === 'arrowright' ? 1 : -1)];
+      if (next) { e.preventDefault(); select(next); }
+    }
   });
-}
-
-const MODE_COPY = {
-  edit: ['Nén và chỉnh ảnh', 'Giảm dung lượng, cắt hoặc ghép ảnh, đổi kích thước và định dạng.'],
-  privacy: ['Xóa metadata', 'Kiểm tra và xóa vị trí, thông tin thiết bị và dữ liệu tạo ảnh.'],
-  visa: ['Ảnh thẻ', 'Tạo ảnh thẻ 3×4 hoặc visa 4×6 từ ảnh chân dung.'],
-  redact: ['Che vùng nhạy cảm', 'Vẽ vùng cần che hoặc tìm khuôn mặt tự động.']
-};
-
-function setMode(next, { initial = false } = {}) {
-  if (!MODE_COPY[next]) next = 'edit';
-  if (!initial && next === mode) return;
-  if (cropping) exitCrop(false);
-  if (redacting) exitRedact(false);
-  mode = next;
-  for (const m of Object.keys(MODES)) document.body.classList.toggle(`px-mode-${m}`, m === mode);
-  $('workspace').setAttribute('aria-labelledby', `tab-${mode}`);
-  $('modeTabs').querySelectorAll('[role="tab"]').forEach(b => {
-    const on = b.dataset.mode === mode;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', String(on));
-    b.tabIndex = on ? 0 : -1;
-  });
-  const [title, lead] = MODE_COPY[mode];
-  $('heroTitle').textContent = title;
-  $('heroLead').textContent = lead;
-  $('cropLabel').textContent = mode === 'visa' ? 'Căn khung' : 'Cắt';
-  $('cropBtn').setAttribute('aria-label', mode === 'visa' ? 'Căn khung ảnh thẻ' : 'Cắt ảnh');
-  if (!initial) {
-    history.replaceState(null, '', location.pathname + location.search + (MODES[mode] ? `#${MODES[mode]}` : ''));
-    syncSettingsUI();
-    if (items.length) enqueue([...items]);
-    openModeTool();
-  }
-}
-
-function bindModes() {
-  const tabs = [...$('modeTabs').querySelectorAll('[role="tab"]')];
-  $('modeTabs').addEventListener('click', e => {
-    const b = e.target.closest('[role="tab"]');
-    if (b) setMode(b.dataset.mode);
-  });
-  $('modeTabs').addEventListener('keydown', e => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault();
-    const i = tabs.findIndex(b => b.dataset.mode === mode);
-    const offset = e.key === 'ArrowRight' ? 1 : -1;
-    const index = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + offset + tabs.length) % tabs.length;
-    const next = tabs[index];
-    setMode(next.dataset.mode);
-    next.focus();
-  });
-  window.addEventListener('hashchange', () => setMode(Object.keys(MODES).find(m => MODES[m] && `#${MODES[m]}` === location.hash) || 'edit'));
 }
 
 async function init() {
@@ -1110,17 +1540,27 @@ async function init() {
     const b = $('fmtSeg').querySelector('[data-v="webp"]');
     b.disabled = true;
   }
-  for (const key of ['format', 'privacyFormat']) {
-    if (settings[key] === 'avif' && !encoders.avif) settings[key] = 'webp';
-    if (settings[key] === 'webp' && !encoders.webp) settings[key] = 'jpeg';
-  }
-  setMode(mode, { initial: true });
+  if (settings.format === 'avif' && !encoders.avif) settings.format = 'webp';
+  if (settings.format === 'webp' && !encoders.webp) settings.format = 'jpeg';
+  const savedLogo = (() => { try { return localStorage.getItem(LOGO_STORE); } catch { return null; } })();
+  if (savedLogo) await setLogo(savedLogo).catch(() => {});
+  applyHash();
+  renderUserPresets();
+  syncAdjustUI();
   syncSettingsUI();
   bindSettings();
-  bindModes();
   bindInput();
   bindTools();
   bindCompare();
+  bindEditing();
+  bindExtras();
+  window.addEventListener('hashchange', () => {
+    if (redacting) exitRedact(true);
+    if (cropping) exitCrop(false);
+    applyHash();
+    changeSettings({}, 0);
+    openStartTool();
+  });
 }
 
 init();

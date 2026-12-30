@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PixPress — Chỉnh ảnh và xóa metadata</title>
+  <title>PixPress — Nén, chỉnh ảnh, xóa metadata và làm ảnh thẻ</title>
   <meta name="description" content="PixPress: nén ảnh (kể cả HEIC iPhone), chuyển JPG/PNG/WebP/AVIF, xóa metadata & dấu vết AI (C2PA, GPS, prompt), resize chuẩn Facebook HD 2048px và cắt ảnh theo tỷ lệ — báo % giảm dung lượng và điểm chất lượng. Xử lý 100% trên trình duyệt, không upload." />
   <meta name="theme-color" content="#faf8f5" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231d4f91%22/><path d=%22M11 6v14a2 2 0 0 0 2 2h13M21 26V12a2 2 0 0 0-2-2H6%22 fill=%22none%22 stroke=%22white%22 stroke-width=%222.4%22 stroke-linecap=%22round%22/></svg>" />
@@ -51,6 +51,12 @@
       <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
       <symbol id="i-image-plus" viewBox="0 0 24 24"><path d="M16 5h6M19 2v6M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></symbol>
+      <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M13 7l4 4M18 2v4M16 4h4M7 4v2M6 5h2M20 14v2M19 15h2"/></symbol>
     </defs>
   </svg>
 
@@ -78,18 +84,10 @@
     <div class="pd-container px-shell">
 
       <section class="px-hero">
-        <h1 class="px-title" id="heroTitle">Nén và chỉnh ảnh</h1>
-        <p class="px-lead" id="heroLead">Giảm dung lượng, cắt hoặc ghép ảnh, đổi kích thước và định dạng.</p>
+        <h1 class="px-title">Xử lý ảnh trong một lần</h1>
+        <p class="px-lead">Cắt, chỉnh màu, che vùng, làm ảnh thẻ, đóng dấu, nén và xóa metadata trên cùng một trang.</p>
       </section>
 
-      <nav class="px-modes" id="modeTabs" role="tablist" aria-label="Chọn công cụ">
-        <button id="tab-edit" type="button" role="tab" aria-controls="workspace" aria-selected="true" data-mode="edit"><svg class="px-ico"><use href="#i-image"/></svg>Nén &amp; chỉnh ảnh</button>
-        <button id="tab-privacy" type="button" role="tab" aria-controls="workspace" aria-selected="false" tabindex="-1" data-mode="privacy"><svg class="px-ico"><use href="#i-shield"/></svg>Xóa metadata</button>
-        <button id="tab-visa" type="button" role="tab" aria-controls="workspace" aria-selected="false" tabindex="-1" data-mode="visa"><svg class="px-ico"><use href="#i-id"/></svg>Ảnh thẻ</button>
-        <button id="tab-redact" type="button" role="tab" aria-controls="workspace" aria-selected="false" tabindex="-1" data-mode="redact"><svg class="px-ico"><use href="#i-eye-off"/></svg>Che vùng</button>
-      </nav>
-
-      <div id="workspace" role="tabpanel" aria-labelledby="tab-edit">
       <div id="drop" class="px-drop">
         <button type="button" class="px-btn px-btn--primary" id="chooseBtn"><svg class="px-ico"><use href="#i-upload"/></svg>Chọn ảnh</button>
         <p id="dropTitle" class="px-drop-text">Kéo thả hoặc dán ảnh vào đây</p>
@@ -97,35 +95,33 @@
       </div>
       <input type="file" id="fileInput" accept="image/*,.heic,.heif" multiple hidden />
 
-      <section class="px-batch" id="batch" aria-label="Danh sách ảnh" hidden>
-        <div class="px-batch-head">
-          <div class="px-batch-label">
-            <strong id="batchTitle">Ảnh đã chọn</strong>
-            <span class="px-batch-status" id="sumCount" role="status"></span>
-          </div>
-          <div class="px-sum-actions">
-            <button type="button" class="px-btn px-btn--secondary" id="addMoreBtn"><svg class="px-ico"><use href="#i-image-plus"/></svg>Thêm ảnh</button>
-            <button type="button" class="px-btn px-btn--ghost" id="clearBtn" title="Xóa tất cả ảnh"><svg class="px-ico"><use href="#i-trash"/></svg>Xóa tất cả</button>
-          </div>
-        </div>
-        <ul class="px-queue" id="queue"></ul>
-      </section>
-
       <section class="px-work" id="work" hidden>
+        <div class="px-rail" role="group" aria-label="Công cụ chỉnh ảnh">
+            <button class="px-tool" id="cropBtn" type="button" aria-label="Cắt" title="Cắt và xoay nghiêng (C)"><svg class="px-ico"><use href="#i-crop"/></svg><span id="cropLabel">Cắt</span></button>
+            <button class="px-tool" id="redactBtn" type="button" aria-label="Che vùng" title="Che vùng nhạy cảm (B)"><svg class="px-ico"><use href="#i-eye-off"/></svg><span>Che vùng</span></button>
+            <button class="px-tool" id="rotLBtn" type="button" aria-label="Xoay trái" title="Xoay trái (Shift + R)"><svg class="px-ico"><use href="#i-rotate-ccw"/></svg><span>Xoay trái</span></button>
+            <button class="px-tool" id="rotRBtn" type="button" aria-label="Xoay phải" title="Xoay phải (R)"><svg class="px-ico"><use href="#i-rotate-cw"/></svg><span>Xoay phải</span></button>
+            <button class="px-tool" id="flipBtn" type="button" aria-label="Lật ngang" title="Lật ngang (H)"><svg class="px-ico"><use href="#i-flip"/></svg><span>Lật ngang</span></button>
+            <button class="px-tool" id="collageBtn" type="button" aria-label="Ghép ảnh" title="Ghép nhiều ảnh"><svg class="px-ico"><use href="#i-grid"/></svg><span>Ghép ảnh</span></button>
+        </div>
+
         <div class="px-editor">
-          <div class="px-toolbar" role="group" aria-label="Công cụ chỉnh ảnh">
-            <div class="px-toolgroup">
-              <button class="px-tool" id="cropBtn" type="button" aria-label="Cắt ảnh" data-tip="Cắt · C"><svg class="px-ico"><use href="#i-crop"/></svg><span id="cropLabel">Cắt</span></button>
-              <button class="px-tool" id="redactBtn" type="button" aria-label="Che vùng nhạy cảm" data-tip="Che vùng · B"><svg class="px-ico"><use href="#i-eye-off"/></svg>Che vùng</button>
-              <button class="px-tool" id="rotLBtn" type="button" aria-label="Xoay trái" data-tip="Xoay trái"><svg class="px-ico"><use href="#i-rotate-ccw"/></svg></button>
-              <button class="px-tool" id="rotRBtn" type="button" aria-label="Xoay phải" data-tip="Xoay phải"><svg class="px-ico"><use href="#i-rotate-cw"/></svg></button>
-              <button class="px-tool" id="flipBtn" type="button" aria-label="Lật ngang" data-tip="Lật ngang"><svg class="px-ico"><use href="#i-flip"/></svg></button>
-              <span class="px-toolsep" aria-hidden="true"></span>
-              <button class="px-tool" id="compareBtn" type="button" aria-label="So sánh ảnh" data-tip="So sánh"><svg class="px-ico"><use href="#i-compare"/></svg>So sánh</button>
+          <div class="px-viewbar">
+            <div class="px-viewgroup">
+              <button class="px-icon-btn" id="undoBtn" type="button" aria-label="Hoàn tác" title="Hoàn tác (Ctrl/⌘ + Z)"><svg class="px-ico"><use href="#i-undo"/></svg></button>
+              <button class="px-icon-btn" id="redoBtn" type="button" aria-label="Làm lại" title="Làm lại (Ctrl/⌘ + Shift + Z)"><svg class="px-ico"><use href="#i-redo"/></svg></button>
+              <button type="button" class="px-btn px-btn--ghost px-btn--sm" id="resetBtn" title="Bỏ mọi chỉnh sửa của ảnh này">Khôi phục gốc</button>
             </div>
-            <div class="px-toolbar-actions">
-              <button type="button" class="px-btn px-btn--ghost" id="collageBtn"><svg class="px-ico"><use href="#i-grid"/></svg>Ghép ảnh</button>
-              <button type="button" class="px-btn px-btn--ghost" id="exportOptionsBtn" aria-controls="exportOptions">Tùy chọn xuất</button>
+            <div class="px-viewgroup" id="zoomGroup" role="group" aria-label="Thu phóng">
+              <button class="px-icon-btn" id="zoomOut" type="button" aria-label="Thu nhỏ" title="Thu nhỏ (−)"><svg class="px-ico"><use href="#i-minus"/></svg></button>
+              <button type="button" class="px-btn px-btn--ghost px-btn--sm px-zoom-pct" id="zoomPct" title="Chuyển giữa vừa khung và 100% (0 / 1)">100%</button>
+              <button class="px-icon-btn" id="zoomIn" type="button" aria-label="Phóng to" title="Phóng to (+)"><svg class="px-ico"><use href="#i-plus"/></svg></button>
+            </div>
+            <div class="px-viewgroup">
+              <button class="px-icon-btn" id="originalBtn" type="button" aria-label="Giữ để xem trước khi chỉnh" title="Giữ để xem trước khi chỉnh (\)"><svg class="px-ico"><use href="#i-eye"/></svg></button>
+              <button class="px-icon-btn" id="compareBtn" type="button" aria-label="So sánh ảnh xuất" title="So sánh ảnh xuất"><svg class="px-ico"><use href="#i-compare"/></svg></button>
+              <button class="px-icon-btn" id="keysBtn" type="button" aria-label="Phím tắt" title="Phím tắt (?)"><svg class="px-ico"><use href="#i-keyboard"/></svg></button>
+              <button type="button" class="px-btn px-btn--ghost px-btn--sm" id="exportOptionsBtn" aria-controls="exportOptions">Thiết lập</button>
             </div>
           </div>
 
@@ -142,6 +138,7 @@
               <button type="button" data-a="1.91">1.91:1</button>
               <button type="button" data-a="0.6667">2:3</button>
             </div>
+            <label class="px-angle">Xoay nghiêng <input type="range" class="px-range" id="straighten" min="-15" max="15" step="0.1" value="0" aria-label="Xoay nghiêng, độ"><output id="straightenOut">0°</output></label>
             <div class="px-cropbar-actions">
               <button type="button" class="px-btn px-btn--secondary px-btn--ai" id="aiAlignBtn" hidden><svg class="px-ico"><use href="#i-sparkles"/></svg>Tự căn mặt</button>
               <button type="button" class="px-btn px-btn--ghost" id="cropReset">Bỏ cắt</button>
@@ -175,67 +172,28 @@
             <p class="px-hint" id="redactNote">Dùng <strong>Tô đen</strong> để che kín chữ và số.</p>
           </div>
 
-          <section class="px-meta px-only-privacy" aria-labelledby="metaHeading">
-            <h2 class="px-meta-title" id="metaHeading"><svg class="px-ico"><use href="#i-shield"/></svg>Báo cáo metadata</h2>
-            <div class="px-meta-columns">
-              <div class="px-meta-report">
-                <h3>Ảnh gốc</h3>
-                <p class="px-meta-status" id="metaStatus" role="status"></p>
-                <details id="metaDetails" hidden>
-                  <summary>Chi tiết</summary>
-                  <ul class="px-meta-list" id="metaList"></ul>
-                </details>
-              </div>
-              <div class="px-meta-report">
-                <h3>Ảnh xuất</h3>
-                <p class="px-meta-status" id="outputMetaStatus" role="status"></p>
-                <details id="outputMetaDetails" hidden>
-                  <summary>Chi tiết</summary>
-                  <ul class="px-meta-list" id="outputMetaList"></ul>
-                </details>
-              </div>
-            </div>
-          </section>
-
-          <p class="px-note" id="warnNote" hidden></p>
+          <p class="px-note" id="warnNote" role="status" hidden></p>
           <div class="px-stage" id="stage">
-            <img id="previewImg" class="px-preview" alt="Ảnh sau khi xử lý" />
+            <div class="px-view" id="view">
+              <img id="previewImg" class="px-preview" alt="Ảnh sau khi xử lý" draggable="false" />
+              <canvas id="liveCanvas" class="px-live" hidden></canvas>
+            </div>
             <div class="px-crop-host" id="cropHost" hidden></div>
             <div class="px-crop-host" id="redactHost" hidden></div>
+            <span class="px-badge" id="originalBadge" hidden>Trước khi chỉnh</span>
             <div class="px-busy" id="busy" hidden><span class="px-spinner"></span>Đang xử lý</div>
           </div>
-
         </div>
 
-        <aside class="px-panel" id="exportOptions" aria-label="Tùy chọn xuất ảnh" tabindex="-1">
-          <div class="px-group px-only-privacy" id="groupPrivacy">
-            <h2 class="px-group-title">Cách làm sạch</h2>
-            <div class="px-seg px-seg--fill" id="privacySeg" role="group" aria-label="Cách xóa thông tin ẩn">
-              <button type="button" data-v="lossless">Chỉ xóa</button>
-              <button type="button" data-v="clean">Xóa và nén</button>
-              <button type="button" data-v="paranoid">Thêm nhiễu</button>
-            </div>
-            <div class="px-noise" id="noiseRow" hidden>
-              <span class="px-noise-label">Mức nhiễu</span>
-              <div class="px-seg px-seg--fill" id="noiseSeg" role="group" aria-label="Mức nhiễu">
-                <button type="button" data-v="light">Nhẹ</button>
-                <button type="button" data-v="medium">Vừa</button>
-                <button type="button" data-v="strong">Mạnh</button>
-              </div>
-            </div>
-            <p class="px-hint" id="privacyHint"></p>
-            <label class="px-switch-row" id="iccRow" hidden>
-              <input type="checkbox" class="px-switch" id="removeIcc" role="switch" aria-describedby="iccHint" />
-              <span>Xóa hồ sơ màu (ICC)<small id="iccHint">Màu ảnh có thể thay đổi.</small></span>
-            </label>
-          </div>
-
-          <div class="px-group px-only-visa" id="groupVisa">
-            <h2 class="px-group-title">Khổ ảnh</h2>
-            <div class="px-seg px-seg--fill px-visa-size" id="visaSizeSeg" role="group" aria-label="Khổ ảnh thẻ">
+        <aside class="px-panel" id="exportOptions" aria-label="Thiết lập ảnh" tabindex="-1">
+          <div class="px-sec px-sec--flat">
+            <h2 class="px-group-title">Loại ảnh</h2>
+            <div class="px-seg px-seg--fill" id="kindSeg" role="group" aria-label="Loại ảnh xuất">
+              <button type="button" data-v="photo">Ảnh thường</button>
               <button type="button" data-v="3x4">Thẻ 3×4</button>
               <button type="button" data-v="4x6">Visa 4×6</button>
             </div>
+          <div class="px-group px-only-card" id="groupVisa">
             <p class="px-hint" id="visaSampleLabel">600 × 900 px · JPG · tối đa 2 MB</p>
             <h2 class="px-group-title px-visa-bg-title">Nền ảnh</h2>
             <div class="px-seg px-seg--wrap px-bg-seg" id="bgSeg" role="group" aria-label="Màu nền ảnh thẻ">
@@ -270,9 +228,27 @@
               </div>
             </details>
           </div>
-
+          </div>
+          <details class="px-sec" id="secAdjust" open>
+            <summary>Màu và ánh sáng</summary>
+            <div class="px-sec-body">
+              <div class="px-row">
+                <button type="button" class="px-btn px-btn--secondary px-btn--sm" id="autoBtn"><svg class="px-ico"><use href="#i-wand"/></svg>Tự cân bằng</button>
+                <button type="button" class="px-btn px-btn--ghost px-btn--sm" id="adjustReset">Đặt lại</button>
+                <button type="button" class="px-btn px-btn--ghost px-btn--sm" id="adjustAll" title="Dùng mức chỉnh này cho mọi ảnh">Cho mọi ảnh</button>
+              </div>
+              <label class="px-slider" data-adjust="brightness"><span>Độ sáng</span><output>0</output><input type="range" class="px-range" min="-100" max="100" value="0" aria-label="Độ sáng"></label>
+              <label class="px-slider" data-adjust="contrast"><span>Tương phản</span><output>0</output><input type="range" class="px-range" min="-100" max="100" value="0" aria-label="Tương phản"></label>
+              <label class="px-slider" data-adjust="saturation"><span>Bão hòa</span><output>0</output><input type="range" class="px-range" min="-100" max="100" value="0" aria-label="Bão hòa"></label>
+              <label class="px-slider" data-adjust="warmth"><span>Nhiệt màu</span><output>0</output><input type="range" class="px-range" min="-100" max="100" value="0" aria-label="Nhiệt màu"></label>
+              <label class="px-slider" data-adjust="sharpen"><span>Độ nét</span><output>0</output><input type="range" class="px-range" min="0" max="100" value="0" aria-label="Độ nét"></label>
+            </div>
+          </details>
+          <details class="px-sec" id="secOutput" open>
+            <summary>Định dạng và nén</summary>
+            <div class="px-sec-body">
           <div class="px-group" id="groupPresets">
-            <label class="px-group-title" for="presets">Mẫu nhanh</label>
+            <div class="px-group-title"><label for="presets">Mẫu xuất</label><span><button type="button" class="px-link" id="presetSave">Lưu mẫu</button><button type="button" class="px-link px-link--danger" id="presetDelete" hidden>Xóa mẫu</button></span></div>
             <div class="px-select-wrap">
               <select class="px-select" id="presets">
                 <option value="custom" disabled>Tùy chỉnh</option>
@@ -280,8 +256,13 @@
                 <option value="fb">Facebook HD · 2048 px</option>
                 <option value="web">Web nhẹ · 1600 px</option>
                 <option value="tiny">Siêu nhẹ · 1280 px</option>
+                <optgroup label="Mẫu của bạn" id="userPresets" hidden></optgroup>
               </select>
             </div>
+            <form class="px-row px-preset-form" id="presetForm" hidden>
+              <input type="text" class="px-text" id="presetName" maxlength="40" placeholder="Tên mẫu" aria-label="Tên mẫu" required>
+              <button type="submit" class="px-btn px-btn--secondary px-btn--sm">Lưu</button>
+            </form>
           </div>
 
           <div class="px-group" id="groupFormat">
@@ -296,13 +277,36 @@
           </div>
 
           <div class="px-group" id="qualityGroup">
-            <h2 class="px-group-title">Chất lượng nén <output class="px-out" id="qualityOut">92%</output></h2>
-            <input type="range" class="px-range" id="quality" min="30" max="100" value="92" aria-label="Chất lượng nén" />
-            <div class="px-range-legend"><span>Nhẹ hơn</span><span>Nét hơn</span></div>
+            <h3 class="px-group-title">Nén theo</h3>
+            <div class="px-seg px-seg--fill" id="sizeModeSeg" role="group" aria-label="Cách nén">
+              <button type="button" data-v="quality">Chất lượng</button>
+              <button type="button" data-v="target">Dung lượng</button>
+            </div>
+            <div class="px-sub" id="qualityRow">
+              <label class="px-slider"><span>Chất lượng</span><output id="qualityOut">92%</output><input type="range" class="px-range" id="quality" min="30" max="100" value="92" aria-label="Chất lượng nén"></label>
+            </div>
+            <div class="px-sub" id="targetRow" hidden>
+              <label class="px-field"><span>Tối đa mỗi ảnh</span><span class="px-input-unit"><input type="number" class="px-num" id="targetKB" value="200" min="5" max="20000"><em>KB</em></span></label>
+              <p class="px-hint">Giữ chất lượng cao nhất có thể. Chỉ thu nhỏ ảnh khi cần.</p>
+            </div>
           </div>
 
-          <div class="px-group" id="groupSize">
-            <h2 class="px-group-title">Kích thước</h2>
+          <div class="px-group" id="groupLossless">
+            <label class="px-switch-row">
+              <input type="checkbox" class="px-switch" id="lossless" role="switch" aria-describedby="losslessHint" />
+              <span>Giữ chất lượng gốc<small id="losslessHint">Chỉ xóa metadata, không nén lại nếu ảnh chưa chỉnh sửa.</small></span>
+            </label>
+            <label class="px-switch-row" id="iccRow" hidden>
+              <input type="checkbox" class="px-switch" id="removeIcc" role="switch" aria-describedby="iccHint" />
+              <span>Xóa hồ sơ màu (ICC)<small id="iccHint">Màu ảnh có thể thay đổi.</small></span>
+            </label>
+          </div>
+            </div>
+          </details>
+          <details class="px-sec" id="secSize">
+            <summary>Kích thước<span class="px-sec-note" id="sizeNote"></span></summary>
+            <div class="px-sec-body">
+          <div class="px-group">
             <div class="px-select-wrap">
               <select class="px-select" id="resizeMode" aria-label="Đổi kích thước">
                 <option value="none">Giữ nguyên kích thước</option>
@@ -328,7 +332,96 @@
             </div>
             <p class="px-tip" id="fbTip" hidden>Giới hạn cạnh dài ở 2048 px.</p>
           </div>
+            </div>
+          </details>
+          <details class="px-sec" id="secMark">
+            <summary>Đóng dấu<span class="px-sec-note" id="markNote"></span></summary>
+            <div class="px-sec-body">
+              <div class="px-seg px-seg--fill" id="wmKindSeg" role="group" aria-label="Loại dấu">
+                <button type="button" data-v="none">Không</button>
+                <button type="button" data-v="text">Chữ</button>
+                <button type="button" data-v="logo">Logo</button>
+              </div>
+              <div class="px-sub" id="wmTextRow" hidden>
+                <input type="text" class="px-text" id="wmText" maxlength="80" placeholder="Ví dụ: © Tên của bạn" aria-label="Nội dung chữ">
+                <div class="px-seg px-seg--fill" id="wmColorSeg" role="group" aria-label="Màu chữ">
+                  <button type="button" data-v="white">Chữ trắng</button>
+                  <button type="button" data-v="black">Chữ đen</button>
+                </div>
+              </div>
+              <div class="px-sub" id="wmLogoRow" hidden>
+                <div class="px-row"><button type="button" class="px-btn px-btn--secondary px-btn--sm" id="wmLogoBtn">Chọn logo</button><span class="px-hint" id="wmLogoStatus"></span></div>
+                <input type="file" id="wmLogoInput" accept="image/png,image/webp,image/jpeg" hidden>
+              </div>
+              <div class="px-sub" id="wmCommon" hidden>
+                <div class="px-wm-place"><span>Vị trí</span><div class="px-pos" id="wmPosSeg" role="group" aria-label="Vị trí dấu"><button type="button" data-v="tl" aria-label="Trên trái" title="Trên trái"></button><button type="button" data-v="tc" aria-label="Trên giữa" title="Trên giữa"></button><button type="button" data-v="tr" aria-label="Trên phải" title="Trên phải"></button><button type="button" data-v="ml" aria-label="Giữa trái" title="Giữa trái"></button><button type="button" data-v="mc" aria-label="Chính giữa" title="Chính giữa"></button><button type="button" data-v="mr" aria-label="Giữa phải" title="Giữa phải"></button><button type="button" data-v="bl" aria-label="Dưới trái" title="Dưới trái"></button><button type="button" data-v="bc" aria-label="Dưới giữa" title="Dưới giữa"></button><button type="button" data-v="br" aria-label="Dưới phải" title="Dưới phải"></button></div></div>
+                <label class="px-slider"><span>Cỡ</span><output id="wmSizeOut"></output><input type="range" class="px-range" id="wmSize" min="2" max="20" value="5" aria-label="Cỡ dấu"></label>
+                <label class="px-slider"><span>Độ đậm</span><output id="wmOpacityOut"></output><input type="range" class="px-range" id="wmOpacity" min="10" max="100" value="70" aria-label="Độ đậm của dấu"></label>
+              </div>
+            </div>
+          </details>
+          <details class="px-sec" id="secName">
+            <summary>Tên file</summary>
+            <div class="px-sec-body">
+              <input type="text" class="px-text" id="namePattern" maxlength="120" aria-label="Quy tắc đặt tên file" spellcheck="false">
+              <div class="px-chips" id="nameTokens" role="group" aria-label="Chèn thông tin vào tên"><button type="button" class="px-chip" data-token="{ten}">Tên gốc</button><button type="button" class="px-chip" data-token="{so}">Số thứ tự</button><button type="button" class="px-chip" data-token="{rong}">Rộng</button><button type="button" class="px-chip" data-token="{cao}">Cao</button><button type="button" class="px-chip" data-token="{ngay}">Ngày</button><button type="button" class="px-chip" data-token="{loai}">Loại</button></div>
+              <p class="px-hint" id="nameSample"></p>
+            </div>
+          </details>
+          <details class="px-sec" id="secNoise">
+            <summary>Thêm nhiễu<span class="px-sec-note" id="noiseNote"></span></summary>
+            <div class="px-sec-body">
+            <div class="px-seg px-seg--fill" id="noiseSeg" role="group" aria-label="Mức nhiễu">
+              <button type="button" data-v="none">Không</button>
+              <button type="button" data-v="light">Nhẹ</button>
+              <button type="button" data-v="medium">Vừa</button>
+              <button type="button" data-v="strong">Mạnh</button>
+            </div>
+            <p class="px-hint" id="noiseHint" hidden>Thêm hạt vào điểm ảnh. Mức cao làm ảnh sần hơn.</p>
+            </div>
+          </details>
+          <details class="px-sec" id="metaPanel">
+            <summary>Metadata<span class="px-sec-note" id="metaSummary" role="status"></span></summary>
+            <div class="px-sec-body">
+            <div class="px-meta-columns">
+              <div class="px-meta-report">
+                <h3>Ảnh gốc</h3>
+                <p class="px-meta-status" id="metaStatus" role="status"></p>
+                <details id="metaDetails" hidden>
+                  <summary>Chi tiết</summary>
+                  <ul class="px-meta-list" id="metaList"></ul>
+                </details>
+              </div>
+              <div class="px-meta-report">
+                <h3>Ảnh xuất</h3>
+                <p class="px-meta-status" id="outputMetaStatus" role="status"></p>
+                <details id="outputMetaDetails" hidden>
+                  <summary>Chi tiết</summary>
+                  <ul class="px-meta-list" id="outputMetaList"></ul>
+                </details>
+              </div>
+            </div>
+            <details class="px-help">
+              <summary>Metadata là gì?</summary>
+              <p>PixPress đọc thông tin lưu trong tệp, như vị trí, thiết bị, prompt, nhãn AI của IPTC và khối nguồn gốc C2PA. Báo cáo cho biết dữ liệu nào hiện diện. Xác minh chữ ký C2PA và kiểm tra dấu nhúng trong điểm ảnh như SynthID cần công cụ riêng.</p>
+            </details>
+            </div>
+          </details>
         </aside>
+      </section>
+
+      <section class="px-batch" id="batch" aria-label="Danh sách ảnh" hidden>
+        <div class="px-batch-head">
+          <div class="px-batch-label">
+            <strong id="batchTitle">Ảnh đã chọn</strong>
+            <span class="px-batch-status" id="sumCount" role="status"></span>
+          </div>
+          <div class="px-sum-actions">
+            <button type="button" class="px-btn px-btn--secondary" id="addMoreBtn"><svg class="px-ico"><use href="#i-image-plus"/></svg>Thêm ảnh</button>
+            <button type="button" class="px-btn px-btn--ghost" id="clearBtn" title="Xóa tất cả ảnh"><svg class="px-ico"><use href="#i-trash"/></svg>Xóa tất cả</button>
+          </div>
+        </div>
+        <ul class="px-queue" id="queue"></ul>
       </section>
 
       <div class="px-export" id="exportBar" hidden>
@@ -340,12 +433,6 @@
           <button type="button" class="px-btn px-btn--secondary" id="zipBtn" title="Tải các ảnh đã xử lý dưới dạng ZIP"><svg class="px-ico"><use href="#i-package"/></svg>Tải ZIP</button>
           <button type="button" class="px-btn px-btn--primary" id="dlOneBtn"><svg class="px-ico"><use href="#i-download"/></svg>Tải ảnh</button>
         </div>
-      </div>
-
-      <details class="px-help px-only-privacy">
-        <summary>Metadata là gì?</summary>
-        <p>PixPress đọc thông tin lưu trong tệp, như vị trí, thiết bị, prompt, nhãn AI của IPTC và khối nguồn gốc C2PA. Báo cáo cho biết dữ liệu nào hiện diện. Xác minh chữ ký C2PA và kiểm tra dấu nhúng trong điểm ảnh như SynthID cần công cụ riêng.</p>
-      </details>
       </div>
 
       <p class="px-privacy"><svg class="px-ico"><use href="#i-shield"/></svg>Ảnh được xử lý trên thiết bị của bạn.</p>
@@ -373,6 +460,31 @@
         <p id="cmpTechnical"></p>
       </details>
       <p class="px-modal-hint">Kéo thanh giữa hoặc dùng phím ← → để so sánh. Ảnh bên trái đã áp dụng khung cắt và kích thước xuất.</p>
+    </div>
+  </dialog>
+
+  <dialog class="px-modal" id="keysModal" aria-labelledby="keysTitle">
+    <div class="px-modal-box px-keys-box">
+      <div class="px-modal-head">
+        <h3 id="keysTitle">Phím tắt</h3>
+        <button type="button" class="px-icon-btn" id="keysClose" aria-label="Đóng"><svg class="px-ico"><use href="#i-x"/></svg></button>
+      </div>
+      <dl class="px-keys">
+        <dt>Ctrl/⌘ + Z</dt><dd>Hoàn tác</dd>
+        <dt>Ctrl/⌘ + Shift + Z</dt><dd>Làm lại</dd>
+        <dt>C</dt><dd>Cắt và xoay nghiêng</dd>
+        <dt>B</dt><dd>Che vùng</dd>
+        <dt>R · Shift + R</dt><dd>Xoay phải · xoay trái</dd>
+        <dt>H</dt><dd>Lật ngang</dd>
+        <dt>+ · −</dt><dd>Phóng to · thu nhỏ</dd>
+        <dt>0 · 1</dt><dd>Vừa khung · 100%</dd>
+        <dt>Giữ \</dt><dd>Xem trước khi chỉnh</dd>
+        <dt>← · →</dt><dd>Ảnh trước · ảnh sau</dd>
+        <dt>D</dt><dd>Tải ảnh</dd>
+        <dt>Enter · Esc</dt><dd>Áp dụng · hủy</dd>
+        <dt>Delete</dt><dd>Bỏ ảnh khỏi danh sách</dd>
+      </dl>
+      <p class="px-modal-hint">Lăn chuột hoặc chụm hai ngón để phóng to, kéo để di chuyển, nhấp đúp để chuyển vừa khung và 100%.</p>
     </div>
   </dialog>
 

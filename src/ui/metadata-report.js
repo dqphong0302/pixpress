@@ -44,6 +44,9 @@ const byId = id => document.getElementById(id);
 export function renderMetadataReport(item) {
   const original = item.meta;
   const output = item.status === 'done' ? item.result?.outputMeta : null;
+  const found = report => report.findings.filter(finding => finding.group !== 'color').length;
+  byId('metaSummary').textContent = item.status === 'error' ? 'Không xuất được ảnh'
+    : original && output ? `Ảnh gốc ${found(original)} mục → ảnh xuất ${found(output)} mục` : 'Đang kiểm tra…';
   byId('metaStatus').textContent = statusText(original);
   byId('outputMetaStatus').textContent = item.status === 'error' ? 'Không xuất được ảnh' : statusText(output);
   renderFindings(byId('metaList'), original);

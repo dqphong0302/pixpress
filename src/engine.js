@@ -11,6 +11,9 @@ import { stripLossless } from './metadata/strip.js';
 import { addGaussianNoise } from './metadata/noise.js';
 import { applyRedactions } from './redact.js';
 import { replaceBackground } from './ai.js';
+import { toneCanvas, sharpenCanvas, straighten } from './adjust.js';
+import { drawWatermark } from './watermark.js';
+import { fitToSize } from './output.js';
 
 export const LIMITS = {
   maxFiles: 30,
@@ -162,11 +165,16 @@ function cropAndResize(src, sx, sy, sw, sh, tw, th) {
 
 /** Dựng canvas tham chiếu (đã xoay, cắt, resize) — chưa nén. */
 export function render(bitmap, edit, opt) {
-  const oriented = orient(bitmap, edit.rotate, edit.flipH);
+  let oriented = orient(bitmap, edit.rotate, edit.flipH);
+  // Chỉnh màu trước khi thay nền/che vùng để màu nền và vùng tô đen giữ đúng; còn lại chỉnh ở cỡ xuất cho nhanh.
+  const toneFirst = Boolean(opt.bgColor || edit.redact?.length);
+  if (toneFirst) toneCanvas(oriented, edit.adjust);
   // Nền bằng AI (ảnh thẻ): mặt nạ người đã tính sẵn cho đúng hướng xoay/lật hiện tại.
   if (opt.bgColor && edit.bgMask) replaceBackground(oriented, edit.bgMask, opt.bgColor);
   // Che vùng nhạy cảm trên ảnh đủ độ phân giải, trước khi cắt/thu nhỏ.
   applyRedactions(oriented, edit.redact);
+  // Xoay nghiêng sau khi che để vùng che luôn bám đúng nội dung.
+  oriented = straighten(oriented, edit.straighten);
   const crop = edit.crop || { x: 0, y: 0, w: 1, h: 1 };
   let { w: sw, h: sh } = exactPixels(crop, oriented.width, oriented.height);
   let sx = Math.min(oriented.width - sw, Math.max(0, Math.round(crop.x * oriented.width)));
@@ -185,6 +193,9 @@ export function render(bitmap, edit, opt) {
   }
   const t = targetSize(sw, sh, opt);
   const canvas = cropAndResize(oriented, sx, sy, sw, sh, t.w, t.h);
+  if (!toneFirst) toneCanvas(canvas, edit.adjust);
+  sharpenCanvas(canvas, edit.adjust);
+  drawWatermark(canvas, opt.watermark);
   return { canvas, cropW: sw, cropH: sh };
 }
 
@@ -254,17 +265,30 @@ export async function processImage(file, bitmap, edit, opt) {
   const fmt = FORMATS[fmtKey] || FORMATS.jpeg;
 
   const { canvas } = render(bitmap, edit, opt);
-  const source = fmt.mime === 'image/jpeg' ? flatten(canvas) : canvas;
+  const full = fmt.mime === 'image/jpeg' ? flatten(canvas) : canvas;
   // Thêm nhiễu vào bản sao để đo chất lượng so với ảnh chưa thêm nhiễu.
-  let target = source;
+  let noisy = full;
   if (opt.privacy === 'paranoid') {
-    target = document.createElement('canvas');
-    target.width = source.width;
-    target.height = source.height;
-    target.getContext('2d').drawImage(source, 0, 0);
-    addGaussianNoise(target, NOISE_SIGMA[opt.noise] ?? NOISE_SIGMA.light);
+    noisy = document.createElement('canvas');
+    noisy.width = full.width;
+    noisy.height = full.height;
+    noisy.getContext('2d').drawImage(full, 0, 0);
+    addGaussianNoise(noisy, NOISE_SIGMA[opt.noise] ?? NOISE_SIGMA.light);
   }
-  let blob = await encode(target, fmt.mime, opt.quality);
+  let source = full;
+  let target = noisy;
+  let blob;
+  let fit = null;
+  if (opt.targetBytes && fmt.lossy) {
+    const scaled = (canvas, k) => (k === 1 ? canvas
+      : cropAndResize(canvas, 0, 0, canvas.width, canvas.height, Math.max(1, Math.round(canvas.width * k)), Math.max(1, Math.round(canvas.height * k))));
+    fit = await fitToSize((q, k) => encode(scaled(noisy, k), fmt.mime, q), opt.targetBytes);
+    blob = fit.blob;
+    source = scaled(full, fit.scale);
+    target = full === noisy ? source : scaled(noisy, fit.scale);
+  } else {
+    blob = await encode(target, fmt.mime, opt.quality);
+  }
   // Some encoders attach an ICC profile or write container metadata of their own.
   if (opt.removeIcc) blob = await stripLossless(blob, { removeIcc: true }) ?? blob;
   let visa = null;
@@ -285,14 +309,16 @@ export async function processImage(file, bitmap, edit, opt) {
     mime: blob.type,
     ext: output.ext,
     formatLabel: output.label,
-    w: canvas.width,
-    h: canvas.height,
+    w: source.width,
+    h: source.height,
     origW: bitmap.width,
     origH: bitmap.height,
     origSize,
     newSize,
     deltaPct: origSize > 0 ? ((origSize - newSize) / origSize) * 100 : 0,
     visa,
+    // Kết quả nén theo dung lượng: đã thu nhỏ? có đạt không?
+    fit: opt.targetBytes ? { hit: newSize <= opt.targetBytes, scaled: Boolean(fit && fit.scale < 1), lossy: fmt.lossy } : null,
     ...quality
   };
 }
